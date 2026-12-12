@@ -79,23 +79,21 @@ def load_existing_indices_map():
 
 def fetch_investor_supply(sosok="01", title="코스피 투자자 수급 (억)"):
     try:
-        url = f"https://finance.naver.com/sise/sise_index_day.naver?code={'KOSPI' if sosok == '01' else 'KOSDAQ'}&page=1"
-        html = http_get(url, encoding="euc-kr")
-        m_frg = re.search(r"외국인.*?([+-]?[\d,]+)", html, flags=re.S)
-        m_org = re.search(r"기관.*?([+-]?[\d,]+)", html, flags=re.S)
-        m_ind = re.search(r"개인.*?([+-]?[\d,]+)", html, flags=re.S)
-        if m_frg and m_org and m_ind:
+        html = http_get("https://finance.naver.com/sise/", encoding="euc-kr")
+        section_key = "코스피" if sosok == "01" else "코스닥"
+        m_sec = re.search(rf"{section_key}.*?외국인\s*([+-]?[\d,]+).*?기관\s*([+-]?[\d,]+).*?개인\s*([+-]?[\d,]+)", html, flags=re.S)
+        if m_sec:
             return {
                 "name": title,
                 "type": "supply",
                 "rows": [
-                    {"label": "외국인", "val": m_frg.group(1)},
-                    {"label": "기관", "val": m_org.group(1)},
-                    {"label": "개인", "val": m_ind.group(1)},
+                    {"label": "외국인", "val": m_sec.group(1)},
+                    {"label": "기관", "val": m_sec.group(2)},
+                    {"label": "개인", "val": m_sec.group(3)},
                 ],
             }
-    except Exception as e:
-        print(f"[WARN] Supply {title} skip: {e}")
+    except Exception:
+        pass
     return None
 
 
@@ -111,8 +109,8 @@ def fetch_world_index_from_html(label, code):
             pct = parse_num(m_pct.group(1)) if m_pct else 0.0
             if val > 0:
                 return fmt_card(label, val, chg, pct)
-    except Exception as e:
-        print(f"[WARN] World HTML {label} ({code}) skip: {e}")
+    except Exception:
+        pass
     return None
 
 
@@ -172,8 +170,8 @@ def build_indices():
                 c = -abs(c)
             pct = (c / (v - c) * 100.0) if (v - c) else 0.0
             by_name["WTI 국제유가"] = fmt_card("WTI 국제유가", v, c, pct)
-    except Exception as e:
-        print(f"[WARN] Marketindex HTML skip: {e}")
+    except Exception:
+        pass
 
     world_targets = [
         ("나스닥 100 선물", "NQcv1"),
@@ -243,15 +241,15 @@ def build_indices():
 def build_news():
     items = []
     endpoints = [
-        "https://stock.naver.com/api/domestic/news/list?category=FLASHNEWS&page=1&pageSize=24",
         "https://m.stock.naver.com/api/news/list?category=FLASHNEWS&page=1&pageSize=24",
+        "https://stock.naver.com/api/domestic/news/list?category=FLASHNEWS&page=1&pageSize=24",
     ]
     for api_url in endpoints:
         try:
             js = json.loads(
                 http_get(
                     api_url,
-                    headers={"Origin": "https://stock.naver.com", "Referer": "https://stock.naver.com/news/flashnews"},
+                    headers={"Origin": "https://m.stock.naver.com", "Referer": "https://m.stock.naver.com/"},
                 )
             )
             news_list = js if isinstance(js, list) else (js.get("items") or js.get("newsList") or js.get("result") or [])
@@ -285,8 +283,8 @@ def build_news():
                 })
             if items:
                 break
-        except Exception as e:
-            print(f"[WARN] News endpoint skip ({api_url}): {e}")
+        except Exception:
+            continue
 
     return {"updated_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"), "items": items}
 
@@ -295,7 +293,6 @@ def fetch_kiwoom_token():
     appkey = os.environ.get("KIWOOM_APPKEY", "").strip()
     secret = os.environ.get("KIWOOM_SECRETKEY", "").strip()
     if not appkey or not secret:
-        print("[INFO] Kiwoom keys not set in env.")
         return None
 
     for token_url in [
@@ -315,8 +312,8 @@ def fetch_kiwoom_token():
             if token:
                 print(f"[INFO] Kiwoom token acquired via {token_url}")
                 return token
-        except Exception as e:
-            print(f"[WARN] Kiwoom token failed ({token_url}): {e}")
+        except Exception:
+            continue
     return None
 
 
@@ -340,7 +337,6 @@ def fetch_kiwoom_themes_and_stocks(token):
         res = http_post_json("https://api.kiwoom.com/api/dostk/thme", body, headers=headers)
         rows = res.get("thema_grp") or res.get("output") or res.get("list") or []
         if not isinstance(rows, list) or not rows:
-            print("[INFO] Kiwoom theme list empty/unmatched; falling back to Naver.")
             return {}
 
         themes = {}
@@ -381,15 +377,15 @@ def fetch_kiwoom_themes_and_stocks(token):
                         if chg < 0 and diff > 0:
                             diff = -diff
                         stocks.append([s_name, cur, diff, chg, bid, ask, vol, amt, prev_vol, code])
-                except Exception as e:
-                    print(f"[WARN] Kiwoom theme stocks skip ({t_name}): {e}")
+                except Exception:
+                    pass
             themes[t_name] = {"chg": t_chg, "stocks": stocks}
 
         if themes:
             print(f"[INFO] Kiwoom themes loaded: {len(themes)}")
             return themes
-    except Exception as e:
-        print(f"[WARN] Kiwoom theme fetch skip (fallback to Naver): {e}")
+    except Exception:
+        pass
     return {}
 
 
@@ -437,13 +433,13 @@ def build_themes():
                         prev_vol = int(parse_num(clean_nums[7])) if len(clean_nums) > 7 else 0
                         stocks.append([s_name, cur, diff, chg, bid, ask, vol, amt, prev_vol, code])
                 time.sleep(0.12)
-            except Exception as e:
-                print(f"[WARN] Theme detail {t_name} skip: {e}")
+            except Exception:
+                pass
 
             if stocks:
                 themes[t_name] = {"chg": t_chg, "stocks": stocks}
-    except Exception as e:
-        print(f"[WARN] Theme list skip: {e}")
+    except Exception:
+        pass
 
     return {"updated_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"), "themes": themes}
 
