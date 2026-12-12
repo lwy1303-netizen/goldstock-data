@@ -21,7 +21,7 @@ def http_get_debug(url, headers=None, timeout=12, encoding="utf-8"):
     hdrs = {
         "User-Agent": UA,
         "Referer": "https://finance.naver.com/",
-        "Accept": "application/json, text/plain, */*",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,application/json,*/*;q=0.8",
         "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
     }
     if headers:
@@ -111,41 +111,6 @@ def load_existing_indices_map():
         return {}
 
 
-def fetch_investor_supply_from_mobile(sosok="01", title="코스피 투자자 수급 (억)"):
-    mkt = "KOSPI" if sosok == "01" else "KOSDAQ"
-    urls = [
-        f"https://m.stock.naver.com/api/domestic/market/{mkt}/investor",
-        f"https://m.stock.naver.com/api/index/{mkt}/trend",
-        f"https://polling.finance.naver.com/api/realtime?query=SERVICE_INVESTOR:{mkt}",
-    ]
-    for u in urls:
-        st, txt, err = http_get_debug(
-            u,
-            headers={"Origin": "https://m.stock.naver.com", "Referer": f"https://m.stock.naver.com/domestic/index/{mkt}/total"},
-        )
-        if err or not txt:
-            continue
-        try:
-            js = json.loads(txt)
-            blob = json.dumps(js, ensure_ascii=False)
-            m_f = re.search(r'"(?:foreigner|frg)[^"]*"\s*:\s*"?([+-]?[\d,.]+)"?', blob, flags=re.I)
-            m_o = re.search(r'"(?:organ|org|institution)[^"]*"\s*:\s*"?([+-]?[\d,.]+)"?', blob, flags=re.I)
-            m_i = re.search(r'"(?:individual|ind|person)[^"]*"\s*:\s*"?([+-]?[\d,.]+)"?', blob, flags=re.I)
-            if m_f and m_o and m_i:
-                return {
-                    "name": title,
-                    "type": "supply",
-                    "rows": [
-                        {"label": "외국인", "val": m_f.group(1)},
-                        {"label": "기관", "val": m_o.group(1)},
-                        {"label": "개인", "val": m_i.group(1)},
-                    ],
-                }
-        except Exception:
-            continue
-    return None
-
-
 def fetch_stock_api_quote(label, url):
     st, txt, err = http_get_debug(
         url,
@@ -185,11 +150,47 @@ def fetch_stock_api_quote(label, url):
     return None
 
 
+def fetch_investor_supply_cards():
+    cards = []
+    for mkt, title in [("KOSPI", "코스피 투자자 수급 (억)"), ("KOSDAQ", "코스닥 투자자 수급 (억)")]:
+        urls = [
+            f"https://m.stock.naver.com/api/index/{mkt}/trend",
+            f"https://m.stock.naver.com/api/domestic/market/{mkt}/investor",
+            f"https://api.stock.naver.com/index/{mkt}/investor",
+        ]
+        for u in urls:
+            st, txt, err = http_get_debug(
+                u,
+                headers={"Origin": "https://m.stock.naver.com", "Referer": f"https://m.stock.naver.com/domestic/index/{mkt}/total"},
+            )
+            if err or not txt:
+                continue
+            try:
+                js = json.loads(txt)
+                blob = json.dumps(js, ensure_ascii=False)
+                m_f = re.search(r'"(?:foreigner|frg)[^"]*"\s*:\s*"?([+-]?[\d,.]+)"?', blob, flags=re.I)
+                m_o = re.search(r'"(?:organ|org|institution)[^"]*"\s*:\s*"?([+-]?[\d,.]+)"?', blob, flags=re.I)
+                m_i = re.search(r'"(?:individual|ind|person)[^"]*"\s*:\s*"?([+-]?[\d,.]+)"?', blob, flags=re.I)
+                if m_f and m_o and m_i:
+                    cards.append({
+                        "name": title,
+                        "type": "supply",
+                        "rows": [
+                            {"label": "외국인", "val": m_f.group(1)},
+                            {"label": "기관", "val": m_o.group(1)},
+                            {"label": "개인", "val": m_i.group(1)},
+                        ],
+                    })
+                    break
+            except Exception:
+                continue
+    return cards
+
+
 def build_indices():
     prev_map = load_existing_indices_map()
     by_name = {}
 
-    # 1. 국내 지수 & 선물
     dom_targets = [
         ("KOSPI", "https://polling.finance.naver.com/api/realtime?query=SERVICE_INDEX:KOSPI"),
         ("KOSDAQ", "https://polling.finance.naver.com/api/realtime?query=SERVICE_INDEX:KOSDAQ"),
@@ -212,13 +213,9 @@ def build_indices():
             except Exception:
                 pass
 
-    # 2. 투자자 수급
-    for sosok, label in [("01", "코스피 투자자 수급 (억)"), ("02", "코스닥 투자자 수급 (억)")]:
-        sup = fetch_investor_supply_from_mobile(sosok, label)
-        if sup:
-            by_name[label] = sup
+    for sup in fetch_investor_supply_cards():
+        by_name[sup["name"]] = sup
 
-    # 3. 환율 / 유가 / 해외지수
     quote_specs = [
         ("원/달러 환율", [
             "https://api.stock.naver.com/marketindex/exchange/FX_USDKRW",
@@ -237,27 +234,49 @@ def build_indices():
             "https://m.stock.naver.com/api/index/DJI@DJI/basic",
             "https://api.stock.naver.com/index/.DJI/basic",
             "https://m.stock.naver.com/api/index/.DJI/basic",
+            "https://polling.finance.naver.com/api/realtime?query=SERVICE_WORLD_INDEX:DJI@DJI",
         ]),
         ("NASDAQ", [
             "https://m.stock.naver.com/api/index/NAS@IXIC/basic",
             "https://api.stock.naver.com/index/.IXIC/basic",
             "https://m.stock.naver.com/api/index/.IXIC/basic",
+            "https://polling.finance.naver.com/api/realtime?query=SERVICE_WORLD_INDEX:NAS@IXIC",
         ]),
         ("S&P 500", [
             "https://m.stock.naver.com/api/index/SPI@SPX/basic",
             "https://api.stock.naver.com/index/.INX/basic",
             "https://m.stock.naver.com/api/index/.INX/basic",
+            "https://polling.finance.naver.com/api/realtime?query=SERVICE_WORLD_INDEX:SPI@SPX",
         ]),
         ("필라델피아 반도체", [
             "https://m.stock.naver.com/api/index/NAS@SOX/basic",
             "https://api.stock.naver.com/index/.SOX/basic",
             "https://m.stock.naver.com/api/index/.SOX/basic",
+            "https://polling.finance.naver.com/api/realtime?query=SERVICE_WORLD_INDEX:NAS@SOX",
         ]),
     ]
     for label, urls in quote_specs:
         card = None
         for u in urls:
-            card = fetch_stock_api_quote(label, u)
+            if "polling.finance.naver.com" in u:
+                st, txt, err = http_get_debug(u, encoding="euc-kr")
+                if not err and txt:
+                    try:
+                        js = json.loads(txt)
+                        d = js["result"]["areas"][0]["datas"][0]
+                        nv = float(d.get("nv", 0)) / 100.0
+                        cv = float(d.get("cv", 0)) / 100.0
+                        cr = float(d.get("cr", 0))
+                        rf = str(d.get("rf", "3"))
+                        if rf in ("4", "5"):
+                            cv = -abs(cv)
+                            cr = -abs(cr)
+                        if nv > 0:
+                            card = fmt_card(label, nv, cv, cr)
+                    except Exception:
+                        pass
+            else:
+                card = fetch_stock_api_quote(label, u)
             if card:
                 break
         if card:
@@ -346,10 +365,9 @@ def fetch_kiwoom_token_if_allowed():
     appkey = os.environ.get("KIWOOM_APPKEY", "").strip()
     secret = os.environ.get("KIWOOM_SECRETKEY", "").strip()
     if not appkey or not secret:
-        dbg("[KIWOOM-DBG] 키움 인증키 미설정 -> 네이버 테마 폴백 사용")
         return None, ""
 
-    status, parsed, raw_txt, err = http_post_json_debug(
+    status, parsed, _, err = http_post_json_debug(
         "https://api.kiwoom.com/oauth2/token",
         {
             "grant_type": "client_credentials",
@@ -360,15 +378,10 @@ def fetch_kiwoom_token_if_allowed():
     if isinstance(parsed, dict):
         token = str(parsed.get("token") or parsed.get("access_token") or "").strip()
         if token:
-            dbg("[KIWOOM-DBG] 키움 토큰 발급 성공 (https://api.kiwoom.com)")
+            dbg("[KIWOOM-DBG] 키움 토큰 발급 성공")
             return token, "https://api.kiwoom.com"
         msg = str(parsed.get("return_msg") or "")
-        dbg(f"[KIWOOM-DBG] 키움 실전 토큰 미발급(code={parsed.get('return_code')}) -> {msg}")
-        if "8050" in msg or "IP" in msg:
-            dbg("[KIWOOM-DBG] GitHub Actions IP가 키움 REST API 포털에 미등록 상태이므로 네이버 테마 폴백으로 바로 전환합니다.")
-            return None, ""
-    elif err:
-        dbg(f"[KIWOOM-DBG] 키움 토큰 요청 오류 -> status={status}, err={err}")
+        dbg(f"[KIWOOM-DBG] 키움 실전 토큰 미발급 -> {msg}")
     return None, ""
 
 
@@ -453,32 +466,42 @@ def build_naver_themes_fallback():
         dbg(f"[THEME-DBG] 네이버 테마 목록 요청 실패 -> status={status}, err={err}")
         return {}
 
-    # tr 단위로 테마 링크와 등락률 추출
-    trs = re.findall(r"<tr[^>]*>(.*?)</tr>", html, flags=re.S)
-    theme_links = []
-    seen_hrefs = set()
-    for tr in trs:
-        m_link = re.search(
-            r'href="([^"]*sise_group_detail\.naver\?type=theme&no=\d+)"[^>]*>(.*?)</a>',
-            tr,
-            flags=re.S,
+    raw_matches = re.findall(
+        r'<a[^>]+href=["\']([^"\']*sise_group_detail\.naver[^"\']*type=theme[^"\']*)["\'][^>]*>(.*?)</a>',
+        html,
+        flags=re.S | re.I,
+    )
+    if not raw_matches:
+        raw_matches = re.findall(
+            r'<a[^>]+href=["\']([^"\']*no=\d+[^"\']*type=theme[^"\']*)["\'][^>]*>(.*?)</a>',
+            html,
+            flags=re.S | re.I,
         )
-        if not m_link:
+
+    if not raw_matches:
+        sample_links = re.findall(r'<a[^>]+href=["\']([^"\']*theme[^"\']*)["\'][^>]*>', html, flags=re.I)[:5]
+        title_m = re.search(r"<title>(.*?)</title>", html, flags=re.S | re.I)
+        dbg(f"[THEME-DBG] 링크 미매칭 상세 -> status={status}, len={len(html)}, title={title_m.group(1).strip() if title_m else 'N/A'}, theme_links={sample_links}")
+        return {}
+
+    theme_links = []
+    seen = set()
+    for href, raw_name in raw_matches:
+        clean_href = re.sub(r"&amp;", "&", href.strip())
+        if clean_href in seen:
             continue
-        href = re.sub(r"&amp;", "&", m_link.group(1).strip())
-        if href in seen_hrefs:
-            continue
-        seen_hrefs.add(href)
-        t_name = re.sub(r"<[^>]+>", "", m_link.group(2))
+        seen.add(clean_href)
+        t_name = re.sub(r"<[^>]+>", "", raw_name)
         t_name = re.sub(r"&#183;|&middot;", "·", t_name)
         t_name = re.sub(r"\s+", " ", t_name).strip()
         if not t_name:
             continue
 
-        # 행 내 퍼센트 값 탐색
-        m_pct = re.search(r"([+-]?\d+(?:\.\d+)?)\s*%", re.sub(r"<[^>]+>", " ", tr))
+        pos = html.find(href)
+        window = html[pos : pos + 450] if pos != -1 else ""
+        m_pct = re.search(r"([+-]?\d+(?:\.\d+)?)\s*%", re.sub(r"<[^>]+>", " ", window))
         t_chg = float(m_pct.group(1)) if m_pct else 0.0
-        theme_links.append((href, t_name, t_chg))
+        theme_links.append((clean_href, t_name, t_chg))
 
     dbg(f"[THEME-DBG] 추출된 테마 후보 수 -> {len(theme_links)}개")
     themes = {}
