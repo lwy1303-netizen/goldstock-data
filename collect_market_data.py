@@ -38,7 +38,7 @@ def http_get_debug(url, headers=None, timeout=12, encoding="utf-8"):
     except urllib.error.HTTPError as e:
         err_body = ""
         try:
-            err_body = e.read().decode("utf-8", errors="replace")[:400]
+            err_body = e.read().decode("utf-8", errors="replace")[:250]
         except Exception:
             pass
         return e.code, err_body, f"HTTPError {e.code}: {e.reason} | body={err_body}"
@@ -63,11 +63,11 @@ def http_post_json_debug(url, payload, headers=None, timeout=12):
             parsed = json.loads(raw_text)
             return status, parsed, raw_text, None
         except Exception as je:
-            return status, None, raw_text[:400], f"JSONDecodeError: {je} | raw={raw_text[:300]}"
+            return status, None, raw_text[:300], f"JSONDecodeError: {je} | raw={raw_text[:250]}"
     except urllib.error.HTTPError as e:
         err_body = ""
         try:
-            err_body = e.read().decode("utf-8", errors="replace")[:400]
+            err_body = e.read().decode("utf-8", errors="replace")[:250]
         except Exception:
             pass
         return e.code, None, err_body, f"HTTPError {e.code}: {e.reason} | body={err_body}"
@@ -111,44 +111,73 @@ def load_existing_indices_map():
 
 
 def fetch_investor_supply(sosok="01", title="코스피 투자자 수급 (억)"):
-    url = f"https://finance.naver.com/sise/sise_index_day.naver?code={'KOSPI' if sosok == '01' else 'KOSDAQ'}&page=1"
-    status, html, err = http_get_debug(url, encoding="euc-kr")
-    if err or not html:
-        dbg(f"[IDX-DBG] 수급({title}) 조회 실패 -> status={status}, err={err}")
-        return None
-    m_frg = re.search(r"외국인.*?([+-]?[\d,]+)", html, flags=re.S)
-    m_org = re.search(r"기관.*?([+-]?[\d,]+)", html, flags=re.S)
-    m_ind = re.search(r"개인.*?([+-]?[\d,]+)", html, flags=re.S)
-    if m_frg and m_org and m_ind:
-        return {
-            "name": title,
-            "type": "supply",
-            "rows": [
-                {"label": "외국인", "val": m_frg.group(1)},
-                {"label": "기관", "val": m_org.group(1)},
-                {"label": "개인", "val": m_ind.group(1)},
-            ],
-        }
-    dbg(f"[IDX-DBG] 수급({title}) 정규식 매칭 실패 (html_len={len(html)})")
+    # 1) 네이버 증권 메인/시세 페이지에서 외국인/기관/개인 순매수 추출 시도
+    for page_url in [
+        "https://finance.naver.com/sise/sise_deposit.naver",
+        "https://finance.naver.com/sise/",
+    ]:
+        st, html, err = http_get_debug(page_url, encoding="euc-kr")
+        if err or not html:
+            continue
+        plain = re.sub(r"<[^>]+>", " ", html)
+        plain = re.sub(r"\s+", " ", plain)
+        key = "코스피" if sosok == "01" else "코스닥"
+        m = re.search(
+            rf"{key}.*?외국인\s*([+-]?[\d,]+).*?기관\s*([+-]?[\d,]+).*?개인\s*([+-]?[\d,]+)",
+            plain,
+        )
+        if m:
+            return {
+                "name": title,
+                "type": "supply",
+                "rows": [
+                    {"label": "외국인", "val": m.group(1)},
+                    {"label": "기관", "val": m.group(2)},
+                    {"label": "개인", "val": m.group(3)},
+                ],
+            }
+    dbg(f"[IDX-DBG] 수급({title}) 소스 파싱 미확인")
     return None
 
 
-def fetch_world_index_from_html(label, code):
-    url = f"https://finance.naver.com/world/sise.naver?symbol={code}"
-    status, html, err = http_get_debug(url, encoding="euc-kr")
-    if err or not html:
-        dbg(f"[IDX-DBG] 해외 HTML({label}, {code}) 실패 -> status={status}, err={err}")
-        return None
-    m_val = re.search(r'<strong class="trade_pt">([^<]+)</strong>', html)
-    m_chg = re.search(r'<span class="num_s">([^<]+)</span>', html)
-    m_pct = re.search(r'<span class="num_p">([^<]+)</span>', html)
-    if m_val:
-        val = parse_num(m_val.group(1))
-        chg = parse_num(m_chg.group(1)) if m_chg else 0
-        pct = parse_num(m_pct.group(1)) if m_pct else 0.0
-        if val > 0:
-            return fmt_card(label, val, chg, pct)
-    dbg(f"[IDX-DBG] 해외 HTML({label}, {code}) 시세 파싱 실패")
+def fetch_market_index_item(label, api_urls, html_symbol=""):
+    for u in api_urls:
+        st, txt, err = http_get_debug(
+            u,
+            headers={"Origin": "https://m.stock.naver.com", "Referer": "https://m.stock.naver.com/"},
+        )
+        if err or not txt:
+            continue
+        try:
+            js = json.loads(txt)
+            if isinstance(js, dict):
+                raw_val = js.get("closePrice") or js.get("nowVal") or js.get("calcPrice") or js.get("tradePrice")
+                raw_chg = js.get("compareToPreviousClosePrice") or js.get("changeVal") or js.get("fluctuations") or 0
+                raw_pct = js.get("fluctuationsRatio") or js.get("changeRate") or 0
+                val = parse_num(raw_val)
+                chg = parse_num(raw_chg)
+                pct = parse_num(raw_pct)
+                code = str((js.get("compareToPreviousPrice") or {}).get("code", ""))
+                if code in ("4", "5"):
+                    chg = -abs(chg)
+                    pct = -abs(pct)
+                if val > 0:
+                    return fmt_card(label, val, chg, pct)
+        except Exception:
+            continue
+
+    if html_symbol:
+        st, html, err = http_get_debug(f"https://finance.naver.com/world/sise.naver?symbol={html_symbol}", encoding="euc-kr")
+        if not err and html:
+            m_val = re.search(r'<strong[^>]*class="[^"]*trade_pt[^"]*"[^>]*>([^<]+)</strong>', html)
+            if m_val:
+                val = parse_num(m_val.group(1))
+                m_chg = re.search(r'<span[^>]*class="[^"]*num_s[^"]*"[^>]*>([^<]+)</span>', html)
+                m_pct = re.search(r'<span[^>]*class="[^"]*num_p[^"]*"[^>]*>([^<]+)</span>', html)
+                chg = parse_num(m_chg.group(1)) if m_chg else 0
+                pct = parse_num(m_pct.group(1)) if m_pct else 0.0
+                if val > 0:
+                    return fmt_card(label, val, chg, pct)
     return None
 
 
@@ -178,88 +207,29 @@ def build_indices():
                 cr = -abs(cr)
             by_name[label] = fmt_card(label, nv, cv, cr)
         except Exception as e:
-            dbg(f"[IDX-DBG] 국내지수({label}) JSON 파싱 예외 -> {e}")
+            dbg(f"[IDX-DBG] 국내지수({label}) 파싱 예외 -> {e}")
 
     for sosok, label in [("01", "코스피 투자자 수급 (억)"), ("02", "코스닥 투자자 수급 (억)")]:
         sup = fetch_investor_supply(sosok, label)
         if sup:
             by_name[label] = sup
 
-    m_status, m_html, m_err = http_get_debug("https://finance.naver.com/marketindex/", encoding="euc-kr")
-    if m_err:
-        dbg(f"[IDX-DBG] marketindex 조회 실패 -> status={m_status}, err={m_err}")
-    else:
-        m_usd = re.search(
-            r'class="head usd".*?class="value">([\d,.]+)</span>.*?class="change">\s*([\d,.]+)</span>.*?class="blind">(상승|하락|보합)',
-            m_html,
-            flags=re.S,
-        )
-        if m_usd:
-            v = parse_num(m_usd.group(1))
-            c = parse_num(m_usd.group(2))
-            if m_usd.group(3) == "하락":
-                c = -abs(c)
-            pct = (c / (v - c) * 100.0) if (v - c) else 0.0
-            by_name["원/달러 환율"] = fmt_card("원/달러 환율", v, c, pct)
-        else:
-            dbg("[IDX-DBG] 원/달러 환율 정규식 매칭 실패")
-
-        m_wti = re.search(
-            r'class="head oil".*?class="value">([\d,.]+)</span>.*?class="change">\s*([\d,.]+)</span>.*?class="blind">(상승|하락|보합)',
-            m_html,
-            flags=re.S,
-        )
-        if m_wti:
-            v = parse_num(m_wti.group(1))
-            c = parse_num(m_wti.group(2))
-            if m_wti.group(3) == "하락":
-                c = -abs(c)
-            pct = (c / (v - c) * 100.0) if (v - c) else 0.0
-            by_name["WTI 국제유가"] = fmt_card("WTI 국제유가", v, c, pct)
-        else:
-            dbg("[IDX-DBG] WTI 국제유가 정규식 매칭 실패")
-
-    world_targets = [
-        ("나스닥 100 선물", "NQcv1"),
-        ("DOW JONES", "DJI@DJI"),
-        ("NASDAQ", "NAS@IXIC"),
-        ("S&P 500", "SPI@SPX"),
-        ("필라델피아 반도체", "NAS@SOX"),
+    # 환율 / 유가 / 해외지수 다중 엔드포인트 조회
+    extra_specs = [
+        ("원/달러 환율", ["https://api.stock.naver.com/marketindex/exchange/FX_USDKRW"], ""),
+        ("WTI 국제유가", ["https://api.stock.naver.com/marketindex/commodities/CMDT_CL"], ""),
+        ("나스닥 100 선물", ["https://api.stock.naver.com/futures/NQcv1/basic", "https://api.stock.naver.com/index/NQcv1/basic"], "NQcv1"),
+        ("DOW JONES", ["https://api.stock.naver.com/index/DJI@DJI/basic"], "DJI@DJI"),
+        ("NASDAQ", ["https://api.stock.naver.com/index/NAS@IXIC/basic"], "NAS@IXIC"),
+        ("S&P 500", ["https://api.stock.naver.com/index/SPI@SPX/basic"], "SPI@SPX"),
+        ("필라델피아 반도체", ["https://api.stock.naver.com/index/NAS@SOX/basic"], "NAS@SOX"),
     ]
-    for label, sym in world_targets:
-        card = None
-        last_err = ""
-        for api_url in [
-            f"https://api.stock.naver.com/index/{sym}/basic",
-            f"https://api.stock.naver.com/futures/{sym}/basic",
-        ]:
-            st, txt, err = http_get_debug(
-                api_url,
-                headers={"Origin": "https://m.stock.naver.com", "Referer": "https://m.stock.naver.com/"},
-            )
-            if err:
-                last_err = f"{api_url} -> {err}"
-                continue
-            try:
-                js = json.loads(txt)
-                val = parse_num(js.get("closePrice") or js.get("nowVal") or js.get("calcPrice"))
-                chg = parse_num(js.get("compareToPreviousClosePrice") or js.get("changeVal"))
-                pct = parse_num(js.get("fluctuationsRatio") or js.get("changeRate"))
-                code = str((js.get("compareToPreviousPrice") or {}).get("code", ""))
-                if code in ("4", "5"):
-                    chg = -abs(chg)
-                    pct = -abs(pct)
-                if val > 0:
-                    card = fmt_card(label, val, chg, pct)
-                    break
-                last_err = f"{api_url} -> val<=0 (keys={list(js.keys())[:8]})"
-            except Exception as e:
-                last_err = f"{api_url} -> parse err: {e}"
-        if not card:
-            dbg(f"[IDX-DBG] 해외API 실패 [{label}] {last_err}")
-            card = fetch_world_index_from_html(label, sym)
+    for label, urls, sym in extra_specs:
+        card = fetch_market_index_item(label, urls, sym)
         if card:
             by_name[label] = card
+        else:
+            dbg(f"[IDX-DBG] '{label}' 신규수집 실패")
 
     ordered_names = [
         "KOSPI",
@@ -280,24 +250,22 @@ def build_indices():
         if name in by_name:
             out.append(by_name[name])
         elif name in prev_map:
-            dbg(f"[IDX-DBG] '{name}' 신규수집 실패 -> 이전 저장값(prev_map) 유지")
+            dbg(f"[IDX-DBG] '{name}' 이전값(prev_map) 복원")
             out.append(prev_map[name])
-        else:
-            dbg(f"[IDX-DBG] '{name}' 신규수집 및 이전값 모두 없음")
 
     for name, item in by_name.items():
         if name not in ordered_names:
             out.append(item)
 
-    dbg(f"[IDX-DBG] 최종 indices 개수: {len(out)} / {len(ordered_names)}")
+    dbg(f"[IDX-DBG] 최종 지수 개수: {len(out)} / {len(ordered_names)}")
     return {"updated_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"), "indices": out}
 
 
 def build_news():
     items = []
     endpoints = [
-        ("PC_API", "https://stock.naver.com/api/domestic/news/list?category=FLASHNEWS&page=1&pageSize=24", "https://stock.naver.com", "https://stock.naver.com/news/flashnews"),
         ("MOB_API", "https://m.stock.naver.com/api/news/list?category=FLASHNEWS&page=1&pageSize=24", "https://m.stock.naver.com", "https://m.stock.naver.com/"),
+        ("PC_API", "https://stock.naver.com/api/domestic/news/list?category=FLASHNEWS&page=1&pageSize=24", "https://stock.naver.com", "https://stock.naver.com/news/flashnews"),
     ]
     for tag, api_url, origin, referer in endpoints:
         status, txt, err = http_get_debug(api_url, headers={"Origin": origin, "Referer": referer})
@@ -534,4 +502,7 @@ if __name__ == "__main__":
     with open("data/indices.json", "w", encoding="utf-8") as f:
         json.dump(build_indices(), f, ensure_ascii=False, indent=2)
     with open("data/news.json", "w", encoding="utf-8") as f:
-        json
+        json.dump(build_news(), f, ensure_ascii=False, indent=2)
+    with open("data/themes.json", "w", encoding="utf-8") as f:
+        json.dump(build_themes(), f, ensure_ascii=False, indent=2)
+    dbg("=== Done generating data/*.json ===")
