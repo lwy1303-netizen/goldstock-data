@@ -361,25 +361,28 @@ def fetch_themes_and_stocks():
 def fetch_news(last_trade_date: str = None):
     """
     실시간 증시 뉴스 수집:
-    - 네이버 금융 증시 뉴스 페이지(news_flash.naver, mainnews.naver, news_list.naver)에서
-      실제 기사 제목 링크를 폭넓게 추출하고 불필요한 메뉴/공통문구를 필터링
+    - 네이버 금융 증시 뉴스(mainnews.naver, news_list.naver)에서 기사 링크 추출
+    - 0건 시 실제 HTML <a> 샘플 href 로그 출력으로 원인 즉시 확인
     """
     news_list = []
     seen = set()
     now_kst = datetime.now(KST)
 
     html_sources = [
-        ("속보", "https://finance.naver.com/news/news_flash.naver"),
         ("테마", "https://finance.naver.com/news/mainnews.naver"),
         ("속보", "https://finance.naver.com/news/news_list.naver?mode=LSS2D&section_id=101&section_id2=258"),
     ]
 
-    skip_words = (
-        "로그인", "회원가입", "전체기사", "이전", "다음", "증권 홈", "뉴스 홈",
-        "시장지표", "리서치", "공시", "맞춤정보", "원문보기", "기사보내기", "구독", "더보기"
+    article_url_tokens = (
+        "news_read.naver",
+        "article_id=",
+        "/mnews/article/",
+        "n.news.naver.com",
+        "finance.naver.com/news/news_read",
     )
 
     for ui_cat, h_url in html_sources:
+        short_name = h_url.split("/")[-1].split("?")[0]
         try:
             resp = requests.get(h_url, headers=HEADERS, timeout=8)
             raw_bytes = resp.content
@@ -390,22 +393,22 @@ def fetch_news(last_trade_date: str = None):
 
             soup = BeautifulSoup(html_txt, "html.parser")
             added = 0
+            sample_hrefs = []
 
             for a in soup.find_all("a", href=True):
-                title = re.sub(r"\s+", " ", a.get_text(" ", strip=True)).strip()
                 href = (a.get("href") or "").strip()
-                if not title or len(title) < 12 or len(title) > 120 or title in seen:
+                title = re.sub(r"\s+", " ", a.get_text(" ", strip=True)).strip()
+                if href and not href.startswith("#") and len(sample_hrefs) < 3:
+                    sample_hrefs.append(f"{href[:45]}({title[:12]})")
+
+                if not title or len(title) < 6 or len(title) > 140 or title in seen:
                     continue
-                if href.startswith("#") or "javascript:" in href:
-                    continue
-                if any(w in title for w in skip_words):
+                if not any(tok in href for tok in article_url_tokens):
                     continue
 
                 seen.add(title)
                 if href.startswith("/"):
                     href = "https://finance.naver.com" + href
-                elif not href.startswith("http"):
-                    href = "https://finance.naver.com/" + href.lstrip("/")
 
                 news_list.append({
                     "category": ui_cat,
@@ -418,11 +421,15 @@ def fetch_news(last_trade_date: str = None):
                 if len(news_list) >= 35:
                     break
 
-            log(f"[NEWS-DBG] {ui_cat}({h_url.split('/')[-1].split('?')[0]}) HTTP {resp.status_code} -> {added}건 추가 (누적 {len(news_list)}건)")
+            if added > 0:
+                log(f"[NEWS-DBG] {ui_cat}({short_name}) HTTP {resp.status_code} -> {added}건 추가 (누적 {len(news_list)}건)")
+            else:
+                log(f"[NEWS-DBG] {ui_cat}({short_name}) HTTP {resp.status_code} -> 0건 | 샘플링크: {sample_hrefs}")
+
             if len(news_list) >= 25:
                 break
         except Exception as e:
-            log(f"[NEWS-DBG] {ui_cat}({h_url}) 예외: {type(e).__name__}: {e}")
+            log(f"[NEWS-DBG] {ui_cat}({short_name}) 예외: {type(e).__name__}: {e}")
 
     t_cnt = sum(1 for x in news_list if x["category"] == "테마")
     f_cnt = sum(1 for x in news_list if x["category"] == "속보")
