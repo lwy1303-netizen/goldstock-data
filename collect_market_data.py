@@ -21,6 +21,7 @@ def http_get_debug(url, headers=None, timeout=12, encoding="utf-8"):
     hdrs = {
         "User-Agent": UA,
         "Referer": "https://finance.naver.com/",
+        "Accept": "application/json, text/plain, */*",
         "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
     }
     if headers:
@@ -38,12 +39,12 @@ def http_get_debug(url, headers=None, timeout=12, encoding="utf-8"):
     except urllib.error.HTTPError as e:
         err_body = ""
         try:
-            err_body = e.read().decode("utf-8", errors="replace")[:250]
+            err_body = e.read().decode("utf-8", errors="replace")[:200]
         except Exception:
             pass
-        return e.code, err_body, f"HTTPError {e.code}: {e.reason} | body={err_body}"
+        return e.code, err_body, f"HTTPError {e.code}: {e.reason}"
     except Exception as e:
-        return 0, "", f"RequestException: {type(e).__name__}: {e}"
+        return 0, "", f"{type(e).__name__}: {e}"
 
 
 def http_post_json_debug(url, payload, headers=None, timeout=12):
@@ -63,16 +64,16 @@ def http_post_json_debug(url, payload, headers=None, timeout=12):
             parsed = json.loads(raw_text)
             return status, parsed, raw_text, None
         except Exception as je:
-            return status, None, raw_text[:300], f"JSONDecodeError: {je} | raw={raw_text[:250]}"
+            return status, None, raw_text[:250], f"JSONDecodeError: {je}"
     except urllib.error.HTTPError as e:
         err_body = ""
         try:
-            err_body = e.read().decode("utf-8", errors="replace")[:250]
+            err_body = e.read().decode("utf-8", errors="replace")[:200]
         except Exception:
             pass
-        return e.code, None, err_body, f"HTTPError {e.code}: {e.reason} | body={err_body}"
+        return e.code, None, err_body, f"HTTPError {e.code}: {e.reason}"
     except Exception as e:
-        return 0, None, "", f"RequestException: {type(e).__name__}: {e}"
+        return 0, None, "", f"{type(e).__name__}: {e}"
 
 
 def parse_num(s):
@@ -110,74 +111,77 @@ def load_existing_indices_map():
         return {}
 
 
-def fetch_investor_supply(sosok="01", title="코스피 투자자 수급 (억)"):
-    # 1) 네이버 증권 메인/시세 페이지에서 외국인/기관/개인 순매수 추출 시도
-    for page_url in [
-        "https://finance.naver.com/sise/sise_deposit.naver",
-        "https://finance.naver.com/sise/",
-    ]:
-        st, html, err = http_get_debug(page_url, encoding="euc-kr")
-        if err or not html:
-            continue
-        plain = re.sub(r"<[^>]+>", " ", html)
-        plain = re.sub(r"\s+", " ", plain)
-        key = "코스피" if sosok == "01" else "코스닥"
-        m = re.search(
-            rf"{key}.*?외국인\s*([+-]?[\d,]+).*?기관\s*([+-]?[\d,]+).*?개인\s*([+-]?[\d,]+)",
-            plain,
-        )
-        if m:
-            return {
-                "name": title,
-                "type": "supply",
-                "rows": [
-                    {"label": "외국인", "val": m.group(1)},
-                    {"label": "기관", "val": m.group(2)},
-                    {"label": "개인", "val": m.group(3)},
-                ],
-            }
-    dbg(f"[IDX-DBG] 수급({title}) 소스 파싱 미확인")
-    return None
-
-
-def fetch_market_index_item(label, api_urls, html_symbol=""):
-    for u in api_urls:
+def fetch_investor_supply_from_mobile(sosok="01", title="코스피 투자자 수급 (억)"):
+    mkt = "KOSPI" if sosok == "01" else "KOSDAQ"
+    urls = [
+        f"https://m.stock.naver.com/api/domestic/market/{mkt}/investor",
+        f"https://m.stock.naver.com/api/index/{mkt}/trend",
+        f"https://polling.finance.naver.com/api/realtime?query=SERVICE_INVESTOR:{mkt}",
+    ]
+    for u in urls:
         st, txt, err = http_get_debug(
             u,
-            headers={"Origin": "https://m.stock.naver.com", "Referer": "https://m.stock.naver.com/"},
+            headers={"Origin": "https://m.stock.naver.com", "Referer": f"https://m.stock.naver.com/domestic/index/{mkt}/total"},
         )
         if err or not txt:
             continue
         try:
             js = json.loads(txt)
-            if isinstance(js, dict):
-                raw_val = js.get("closePrice") or js.get("nowVal") or js.get("calcPrice") or js.get("tradePrice")
-                raw_chg = js.get("compareToPreviousClosePrice") or js.get("changeVal") or js.get("fluctuations") or 0
-                raw_pct = js.get("fluctuationsRatio") or js.get("changeRate") or 0
-                val = parse_num(raw_val)
-                chg = parse_num(raw_chg)
-                pct = parse_num(raw_pct)
-                code = str((js.get("compareToPreviousPrice") or {}).get("code", ""))
-                if code in ("4", "5"):
-                    chg = -abs(chg)
-                    pct = -abs(pct)
-                if val > 0:
-                    return fmt_card(label, val, chg, pct)
+            blob = json.dumps(js, ensure_ascii=False)
+            m_f = re.search(r'"(?:foreigner|frg)[^"]*"\s*:\s*"?([+-]?[\d,.]+)"?', blob, flags=re.I)
+            m_o = re.search(r'"(?:organ|org|institution)[^"]*"\s*:\s*"?([+-]?[\d,.]+)"?', blob, flags=re.I)
+            m_i = re.search(r'"(?:individual|ind|person)[^"]*"\s*:\s*"?([+-]?[\d,.]+)"?', blob, flags=re.I)
+            if m_f and m_o and m_i:
+                return {
+                    "name": title,
+                    "type": "supply",
+                    "rows": [
+                        {"label": "외국인", "val": m_f.group(1)},
+                        {"label": "기관", "val": m_o.group(1)},
+                        {"label": "개인", "val": m_i.group(1)},
+                    ],
+                }
         except Exception:
             continue
+    return None
 
-    if html_symbol:
-        st, html, err = http_get_debug(f"https://finance.naver.com/world/sise.naver?symbol={html_symbol}", encoding="euc-kr")
-        if not err and html:
-            m_val = re.search(r'<strong[^>]*class="[^"]*trade_pt[^"]*"[^>]*>([^<]+)</strong>', html)
-            if m_val:
-                val = parse_num(m_val.group(1))
-                m_chg = re.search(r'<span[^>]*class="[^"]*num_s[^"]*"[^>]*>([^<]+)</span>', html)
-                m_pct = re.search(r'<span[^>]*class="[^"]*num_p[^"]*"[^>]*>([^<]+)</span>', html)
-                chg = parse_num(m_chg.group(1)) if m_chg else 0
-                pct = parse_num(m_pct.group(1)) if m_pct else 0.0
-                if val > 0:
-                    return fmt_card(label, val, chg, pct)
+
+def fetch_stock_api_quote(label, url):
+    st, txt, err = http_get_debug(
+        url,
+        headers={"Origin": "https://m.stock.naver.com", "Referer": "https://m.stock.naver.com/"},
+    )
+    if err or not txt:
+        return None
+    try:
+        js = json.loads(txt)
+        if not isinstance(js, dict):
+            return None
+        raw_val = (
+            js.get("closePrice")
+            or js.get("nowVal")
+            or js.get("calcPrice")
+            or js.get("tradePrice")
+            or js.get("price")
+        )
+        raw_chg = (
+            js.get("compareToPreviousClosePrice")
+            or js.get("changeVal")
+            or js.get("fluctuations")
+            or 0
+        )
+        raw_pct = js.get("fluctuationsRatio") or js.get("changeRate") or 0
+        val = parse_num(raw_val)
+        chg = parse_num(raw_chg)
+        pct = parse_num(raw_pct)
+        code = str((js.get("compareToPreviousPrice") or {}).get("code", ""))
+        if code in ("4", "5"):
+            chg = -abs(chg)
+            pct = -abs(pct)
+        if val > 0:
+            return fmt_card(label, val, chg, pct)
+    except Exception:
+        pass
     return None
 
 
@@ -185,6 +189,7 @@ def build_indices():
     prev_map = load_existing_indices_map()
     by_name = {}
 
+    # 1. 국내 지수 & 선물
     dom_targets = [
         ("KOSPI", "https://polling.finance.naver.com/api/realtime?query=SERVICE_INDEX:KOSPI"),
         ("KOSDAQ", "https://polling.finance.naver.com/api/realtime?query=SERVICE_INDEX:KOSDAQ"),
@@ -192,44 +197,71 @@ def build_indices():
     ]
     for label, url in dom_targets:
         status, txt, err = http_get_debug(url, encoding="euc-kr")
-        if err:
-            dbg(f"[IDX-DBG] 국내지수({label}) 실패 -> status={status}, err={err}")
-            continue
-        try:
-            js = json.loads(txt)
-            d = js["result"]["areas"][0]["datas"][0]
-            nv = float(d.get("nv", 0)) / 100.0
-            cv = float(d.get("cv", 0)) / 100.0
-            cr = float(d.get("cr", 0))
-            rf = str(d.get("rf", "3"))
-            if rf in ("4", "5"):
-                cv = -abs(cv)
-                cr = -abs(cr)
-            by_name[label] = fmt_card(label, nv, cv, cr)
-        except Exception as e:
-            dbg(f"[IDX-DBG] 국내지수({label}) 파싱 예외 -> {e}")
+        if not err and txt:
+            try:
+                js = json.loads(txt)
+                d = js["result"]["areas"][0]["datas"][0]
+                nv = float(d.get("nv", 0)) / 100.0
+                cv = float(d.get("cv", 0)) / 100.0
+                cr = float(d.get("cr", 0))
+                rf = str(d.get("rf", "3"))
+                if rf in ("4", "5"):
+                    cv = -abs(cv)
+                    cr = -abs(cr)
+                by_name[label] = fmt_card(label, nv, cv, cr)
+            except Exception:
+                pass
 
+    # 2. 투자자 수급
     for sosok, label in [("01", "코스피 투자자 수급 (억)"), ("02", "코스닥 투자자 수급 (억)")]:
-        sup = fetch_investor_supply(sosok, label)
+        sup = fetch_investor_supply_from_mobile(sosok, label)
         if sup:
             by_name[label] = sup
 
-    # 환율 / 유가 / 해외지수 다중 엔드포인트 조회
-    extra_specs = [
-        ("원/달러 환율", ["https://api.stock.naver.com/marketindex/exchange/FX_USDKRW"], ""),
-        ("WTI 국제유가", ["https://api.stock.naver.com/marketindex/commodities/CMDT_CL"], ""),
-        ("나스닥 100 선물", ["https://api.stock.naver.com/futures/NQcv1/basic", "https://api.stock.naver.com/index/NQcv1/basic"], "NQcv1"),
-        ("DOW JONES", ["https://api.stock.naver.com/index/DJI@DJI/basic"], "DJI@DJI"),
-        ("NASDAQ", ["https://api.stock.naver.com/index/NAS@IXIC/basic"], "NAS@IXIC"),
-        ("S&P 500", ["https://api.stock.naver.com/index/SPI@SPX/basic"], "SPI@SPX"),
-        ("필라델피아 반도체", ["https://api.stock.naver.com/index/NAS@SOX/basic"], "NAS@SOX"),
+    # 3. 환율 / 유가 / 해외지수
+    quote_specs = [
+        ("원/달러 환율", [
+            "https://api.stock.naver.com/marketindex/exchange/FX_USDKRW",
+            "https://m.stock.naver.com/api/marketindex/exchange/FX_USDKRW",
+        ]),
+        ("WTI 국제유가", [
+            "https://api.stock.naver.com/marketindex/commodities/CMDT_CL",
+            "https://m.stock.naver.com/api/marketindex/commodities/CMDT_CL",
+        ]),
+        ("나스닥 100 선물", [
+            "https://api.stock.naver.com/futures/NQcv1/basic",
+            "https://m.stock.naver.com/api/futures/NQcv1/basic",
+            "https://api.stock.naver.com/index/NQcv1/basic",
+        ]),
+        ("DOW JONES", [
+            "https://m.stock.naver.com/api/index/DJI@DJI/basic",
+            "https://api.stock.naver.com/index/.DJI/basic",
+            "https://m.stock.naver.com/api/index/.DJI/basic",
+        ]),
+        ("NASDAQ", [
+            "https://m.stock.naver.com/api/index/NAS@IXIC/basic",
+            "https://api.stock.naver.com/index/.IXIC/basic",
+            "https://m.stock.naver.com/api/index/.IXIC/basic",
+        ]),
+        ("S&P 500", [
+            "https://m.stock.naver.com/api/index/SPI@SPX/basic",
+            "https://api.stock.naver.com/index/.INX/basic",
+            "https://m.stock.naver.com/api/index/.INX/basic",
+        ]),
+        ("필라델피아 반도체", [
+            "https://m.stock.naver.com/api/index/NAS@SOX/basic",
+            "https://api.stock.naver.com/index/.SOX/basic",
+            "https://m.stock.naver.com/api/index/.SOX/basic",
+        ]),
     ]
-    for label, urls, sym in extra_specs:
-        card = fetch_market_index_item(label, urls, sym)
+    for label, urls in quote_specs:
+        card = None
+        for u in urls:
+            card = fetch_stock_api_quote(label, u)
+            if card:
+                break
         if card:
             by_name[label] = card
-        else:
-            dbg(f"[IDX-DBG] '{label}' 신규수집 실패")
 
     ordered_names = [
         "KOSPI",
@@ -250,7 +282,6 @@ def build_indices():
         if name in by_name:
             out.append(by_name[name])
         elif name in prev_map:
-            dbg(f"[IDX-DBG] '{name}' 이전값(prev_map) 복원")
             out.append(prev_map[name])
 
     for name, item in by_name.items():
@@ -270,7 +301,6 @@ def build_news():
     for tag, api_url, origin, referer in endpoints:
         status, txt, err = http_get_debug(api_url, headers={"Origin": origin, "Referer": referer})
         if err:
-            dbg(f"[NEWS-DBG] {tag} 실패 -> status={status}, err={err}")
             continue
         try:
             js = json.loads(txt)
@@ -306,178 +336,170 @@ def build_news():
             dbg(f"[NEWS-DBG] {tag} 성공 -> {len(items)}건 수집")
             if items:
                 break
-        except Exception as e:
-            dbg(f"[NEWS-DBG] {tag} JSON 파싱 예외 -> {e}")
+        except Exception:
+            continue
 
     return {"updated_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"), "items": items}
 
 
-def fetch_kiwoom_token_debug():
+def fetch_kiwoom_token_if_allowed():
     appkey = os.environ.get("KIWOOM_APPKEY", "").strip()
     secret = os.environ.get("KIWOOM_SECRETKEY", "").strip()
-    dbg(f"[KIWOOM-DBG] 환경변수 확인 -> appkey_len={len(appkey)}, secretkey_len={len(secret)}")
     if not appkey or not secret:
-        dbg("[KIWOOM-DBG] KIWOOM_APPKEY 또는 KIWOOM_SECRETKEY가 비어 있습니다.")
+        dbg("[KIWOOM-DBG] 키움 인증키 미설정 -> 네이버 테마 폴백 사용")
         return None, ""
 
-    for host in ["https://api.kiwoom.com", "https://mockapi.kiwoom.com"]:
-        token_url = f"{host}/oauth2/token"
-        status, parsed, raw_txt, err = http_post_json_debug(
-            token_url,
-            {
-                "grant_type": "client_credentials",
-                "appkey": appkey,
-                "secretkey": secret,
-            },
-        )
-        if err:
-            dbg(f"[KIWOOM-DBG] 토큰 요청 실패 ({token_url}) -> status={status}, err={err}")
-            continue
-        token = ""
-        if isinstance(parsed, dict):
-            token = str(parsed.get("token") or parsed.get("access_token") or "").strip()
-            if not token:
-                dbg(f"[KIWOOM-DBG] 토큰 필드 없음 ({token_url}) -> status={status}, keys={list(parsed.keys())}, body={str(parsed)[:300]}")
+    status, parsed, raw_txt, err = http_post_json_debug(
+        "https://api.kiwoom.com/oauth2/token",
+        {
+            "grant_type": "client_credentials",
+            "appkey": appkey,
+            "secretkey": secret,
+        },
+    )
+    if isinstance(parsed, dict):
+        token = str(parsed.get("token") or parsed.get("access_token") or "").strip()
         if token:
-            dbg(f"[KIWOOM-DBG] 토큰 발급 성공 ({token_url}) -> token_len={len(token)}")
-            return token, host
+            dbg("[KIWOOM-DBG] 키움 토큰 발급 성공 (https://api.kiwoom.com)")
+            return token, "https://api.kiwoom.com"
+        msg = str(parsed.get("return_msg") or "")
+        dbg(f"[KIWOOM-DBG] 키움 실전 토큰 미발급(code={parsed.get('return_code')}) -> {msg}")
+        if "8050" in msg or "IP" in msg:
+            dbg("[KIWOOM-DBG] GitHub Actions IP가 키움 REST API 포털에 미등록 상태이므로 네이버 테마 폴백으로 바로 전환합니다.")
+            return None, ""
+    elif err:
+        dbg(f"[KIWOOM-DBG] 키움 토큰 요청 오류 -> status={status}, err={err}")
     return None, ""
 
 
-def fetch_kiwoom_themes_and_stocks_debug(token, host):
+def fetch_kiwoom_themes_and_stocks(token, host):
     if not token or not host:
         return {}
+    try:
+        thme_url = f"{host}/api/dostk/thme"
+        headers_90001 = {
+            "authorization": f"Bearer {token}",
+            "api-id": "ka90001",
+            "cont-yn": "N",
+            "next-key": "",
+        }
+        body_90001 = {
+            "qry_tp": "0",
+            "stk_cd": "",
+            "date_tp": "1",
+            "thema_nm": "",
+            "flu_pl_amt_tp": "3",
+            "stex_tp": "1",
+        }
+        status, parsed, _, err = http_post_json_debug(thme_url, body_90001, headers=headers_90001)
+        if err or not isinstance(parsed, dict):
+            return {}
+        rows = parsed.get("thema_grp") or []
+        if not isinstance(rows, list) or not rows:
+            return {}
 
-    thme_url = f"{host}/api/dostk/thme"
-    headers_90001 = {
-        "authorization": f"Bearer {token}",
-        "api-id": "ka90001",
-        "cont-yn": "N",
-        "next-key": "",
-    }
-    body_90001 = {
-        "qry_tp": "0",
-        "stk_cd": "",
-        "date_tp": "1",
-        "thema_nm": "",
-        "flu_pl_amt_tp": "3",
-        "stex_tp": "1",
-    }
-    status, parsed, raw_txt, err = http_post_json_debug(thme_url, body_90001, headers=headers_90001)
-    if err:
-        dbg(f"[KIWOOM-DBG] ka90001 호출 실패 -> status={status}, err={err}")
-        return {}
-
-    if not isinstance(parsed, dict):
-        dbg(f"[KIWOOM-DBG] ka90001 비정상 응답 -> status={status}, raw={raw_txt[:300]}")
-        return {}
-
-    ret_code = parsed.get("return_code")
-    ret_msg = parsed.get("return_msg")
-    rows = parsed.get("thema_grp") or parsed.get("output") or parsed.get("list") or []
-    dbg(f"[KIWOOM-DBG] ka90001 응답 -> status={status}, return_code={ret_code}, return_msg={ret_msg}, keys={list(parsed.keys())}, rows={len(rows) if isinstance(rows, list) else 'non-list'}")
-
-    if not isinstance(rows, list) or not rows:
-        dbg("[KIWOOM-DBG] ka90001 테마 리스트가 비어있어 네이버 테마 폴백으로 전환합니다.")
-        return {}
-
-    themes = {}
-    sample_logged = False
-    for r in rows[:28]:
-        t_name = str(r.get("thema_nm") or r.get("name") or "").strip()
-        if not t_name:
-            continue
-        t_chg = float(parse_num(r.get("flu_rt") or r.get("chg") or 0))
-        thema_cd = str(r.get("thema_grp_cd") or r.get("code") or "").strip()
-        stocks = []
-        if thema_cd:
-            headers_90002 = {
-                "authorization": f"Bearer {token}",
-                "api-id": "ka90002",
-                "cont-yn": "N",
-                "next-key": "",
-            }
-            body_90002 = {
-                "date_tp": "1",
-                "thema_grp_cd": thema_cd,
-                "stex_tp": "1",
-            }
-            d_st, d_parsed, d_raw, d_err = http_post_json_debug(thme_url, body_90002, headers=headers_90002)
-            if d_err or not isinstance(d_parsed, dict):
-                if not sample_logged:
-                    dbg(f"[KIWOOM-DBG] ka90002 샘플 실패(thema_cd={thema_cd}, {t_name}) -> status={d_st}, err={d_err}")
-                    sample_logged = True
-            else:
-                s_rows = d_parsed.get("thema_comp_stk") or d_parsed.get("result_list") or d_parsed.get("output") or d_parsed.get("list") or []
-                if not sample_logged:
-                    dbg(f"[KIWOOM-DBG] ka90002 샘플 응답(thema_cd={thema_cd}, {t_name}) -> return_code={d_parsed.get('return_code')}, return_msg={d_parsed.get('return_msg')}, keys={list(d_parsed.keys())}, s_rows={len(s_rows) if isinstance(s_rows, list) else 0}")
-                    sample_logged = True
-                for sr in s_rows:
-                    raw_code = str(sr.get("stk_cd") or sr.get("code") or "")
-                    m_6 = re.search(r"(\d{6})", raw_code)
-                    code = m_6.group(1) if m_6 else ""
-                    s_name = str(sr.get("stk_nm") or sr.get("name") or "").strip()
-                    if len(code) != 6 or not s_name:
-                        continue
-                    cur = int(parse_num(sr.get("cur_prc") or sr.get("close") or 0))
-                    diff = int(parse_num(sr.get("pred_pre") or sr.get("diff") or 0))
-                    chg = float(parse_num(sr.get("flu_rt") or sr.get("chg") or 0))
-                    bid = int(parse_num(sr.get("buy_fpr_bid") or sr.get("bid") or 0))
-                    ask = int(parse_num(sr.get("sel_fpr_bid") or sr.get("ask") or 0))
-                    vol = int(parse_num(sr.get("acc_trde_qty") or sr.get("trde_qty") or sr.get("vol") or 0))
-                    amt = int(parse_num(sr.get("trde_prica") or sr.get("trde_amt") or sr.get("amt") or 0))
-                    prev_vol = int(parse_num(sr.get("prev_trde_qty") or sr.get("prev_vol") or 0))
-                    if chg < 0 and diff > 0:
-                        diff = -diff
-                    stocks.append([s_name, cur, diff, chg, bid, ask, vol, amt, prev_vol, code])
-            time.sleep(0.22)
-        themes[t_name] = {"chg": t_chg, "stocks": stocks}
-
-    if themes:
-        dbg(f"[KIWOOM-DBG] 키움 테마 로드 완료 -> {len(themes)}개 테마")
-        return themes
+        themes = {}
+        for r in rows[:28]:
+            t_name = str(r.get("thema_nm") or "").strip()
+            if not t_name:
+                continue
+            t_chg = float(parse_num(r.get("flu_rt") or 0))
+            thema_cd = str(r.get("thema_grp_cd") or "").strip()
+            stocks = []
+            if thema_cd:
+                headers_90002 = {
+                    "authorization": f"Bearer {token}",
+                    "api-id": "ka90002",
+                    "cont-yn": "N",
+                    "next-key": "",
+                }
+                body_90002 = {
+                    "date_tp": "1",
+                    "thema_grp_cd": thema_cd,
+                    "stex_tp": "1",
+                }
+                d_st, d_parsed, _, d_err = http_post_json_debug(thme_url, body_90002, headers=headers_90002)
+                if not d_err and isinstance(d_parsed, dict):
+                    s_rows = d_parsed.get("thema_comp_stk") or []
+                    for sr in s_rows:
+                        m_6 = re.search(r"(\d{6})", str(sr.get("stk_cd") or ""))
+                        code = m_6.group(1) if m_6 else ""
+                        s_name = str(sr.get("stk_nm") or "").strip()
+                        if len(code) != 6 or not s_name:
+                            continue
+                        cur = int(parse_num(sr.get("cur_prc") or 0))
+                        diff = int(parse_num(sr.get("pred_pre") or 0))
+                        chg = float(parse_num(sr.get("flu_rt") or 0))
+                        bid = int(parse_num(sr.get("buy_bid") or 0))
+                        ask = int(parse_num(sr.get("sel_bid") or 0))
+                        vol = int(parse_num(sr.get("acc_trde_qty") or 0))
+                        if chg < 0 and diff > 0:
+                            diff = -diff
+                        stocks.append([s_name, cur, diff, chg, bid, ask, vol, 0, 0, code])
+                time.sleep(0.22)
+            themes[t_name] = {"chg": t_chg, "stocks": stocks}
+        if themes:
+            dbg(f"[KIWOOM-DBG] 키움 테마 로드 완료 -> {len(themes)}개")
+            return themes
+    except Exception as e:
+        dbg(f"[KIWOOM-DBG] 키움 테마 처리 예외 -> {e}")
     return {}
 
 
-def build_themes():
-    token, host = fetch_kiwoom_token_debug()
-    themes = fetch_kiwoom_themes_and_stocks_debug(token, host)
-    if themes:
-        return {"updated_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"), "themes": themes}
-
-    dbg("[THEME-DBG] 네이버 금융 테마 수집기로 대체 실행 시작")
+def build_naver_themes_fallback():
+    dbg("[THEME-DBG] 네이버 금융 테마 수집기 실행")
     status, html, err = http_get_debug("https://finance.naver.com/sise/theme.naver", encoding="euc-kr")
     if err or not html:
         dbg(f"[THEME-DBG] 네이버 테마 목록 요청 실패 -> status={status}, err={err}")
-        return {"updated_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"), "themes": {}}
+        return {}
 
+    # tr 단위로 테마 링크와 등락률 추출
     trs = re.findall(r"<tr[^>]*>(.*?)</tr>", html, flags=re.S)
     theme_links = []
+    seen_hrefs = set()
     for tr in trs:
-        m_link = re.search(r'href="(/sise/sise_group_detail\.naver\?type=theme&no=\d+)"[^>]*>([^<]+)</a>', tr)
-        m_pct = re.search(r'<td class="number col_type2[^"]*"[^>]*>(.*?)</td>', tr, flags=re.S)
-        if m_link and m_pct:
-            href = m_link.group(1)
-            t_name = re.sub(r"&#183;|&middot;", "·", m_link.group(2)).strip()
-            t_chg = float(parse_num(re.sub(r"<[^>]+>", "", m_pct.group(1))))
-            theme_links.append((href, t_name, t_chg))
-
-    dbg(f"[THEME-DBG] 네이버 테마 목록 추출 수 -> {len(theme_links)}개")
-    for href, t_name, t_chg in theme_links[:28]:
-        stocks = []
-        s_status, sub_html, s_err = http_get_debug(f"https://finance.naver.com{href}", encoding="euc-kr")
-        if s_err or not sub_html:
-            dbg(f"[THEME-DBG] 테마 상세 실패({t_name}) -> status={s_status}, err={s_err}")
+        m_link = re.search(
+            r'href="([^"]*sise_group_detail\.naver\?type=theme&no=\d+)"[^>]*>(.*?)</a>',
+            tr,
+            flags=re.S,
+        )
+        if not m_link:
             continue
-        sub_trs = re.findall(r"<tr[^>]*>(.*?)</tr>", sub_html, flags=re.S)
-        for str_row in sub_trs:
-            m_code = re.search(r'/item/main\.naver\?code=(\d{6})"[^>]*>([^<]+)</a>', str_row)
-            if not m_code:
-                continue
-            code, s_name = m_code.group(1), re.sub(r"&#183;|&middot;", "·", m_code.group(2)).strip()
-            nums = re.findall(r'<td class="number[^"]*"[^>]*>(.*?)</td>', str_row, flags=re.S)
-            clean_nums = [re.sub(r"<[^>]+>", "", n).strip() for n in nums]
-            if len(clean_nums) >= 3:
+        href = re.sub(r"&amp;", "&", m_link.group(1).strip())
+        if href in seen_hrefs:
+            continue
+        seen_hrefs.add(href)
+        t_name = re.sub(r"<[^>]+>", "", m_link.group(2))
+        t_name = re.sub(r"&#183;|&middot;", "·", t_name)
+        t_name = re.sub(r"\s+", " ", t_name).strip()
+        if not t_name:
+            continue
+
+        # 행 내 퍼센트 값 탐색
+        m_pct = re.search(r"([+-]?\d+(?:\.\d+)?)\s*%", re.sub(r"<[^>]+>", " ", tr))
+        t_chg = float(m_pct.group(1)) if m_pct else 0.0
+        theme_links.append((href, t_name, t_chg))
+
+    dbg(f"[THEME-DBG] 추출된 테마 후보 수 -> {len(theme_links)}개")
+    themes = {}
+    for href, t_name, t_chg in theme_links[:28]:
+        full_url = href if href.startswith("http") else f"https://finance.naver.com{href if href.startswith('/') else '/' + href}"
+        s_status, sub_html, s_err = http_get_debug(full_url, encoding="euc-kr")
+        stocks = []
+        if not s_err and sub_html:
+            sub_trs = re.findall(r"<tr[^>]*>(.*?)</tr>", sub_html, flags=re.S)
+            for str_row in sub_trs:
+                m_code = re.search(r'code=(\d{6})["&][^>]*>(.*?)</a>', str_row, flags=re.S)
+                if not m_code:
+                    continue
+                code = m_code.group(1)
+                s_name = re.sub(r"<[^>]+>", "", m_code.group(2))
+                s_name = re.sub(r"&#183;|&middot;", "·", s_name)
+                s_name = re.sub(r"\s+", " ", s_name).strip()
+                if not s_name or code == s_name:
+                    continue
+                nums = re.findall(r'<td[^>]*class="[^"]*number[^"]*"[^>]*>(.*?)</td>', str_row, flags=re.S)
+                clean_nums = [re.sub(r"<[^>]+>", "", n).strip() for n in nums]
                 cur = int(parse_num(clean_nums[0])) if len(clean_nums) > 0 else 0
                 diff = int(parse_num(clean_nums[1])) if len(clean_nums) > 1 else 0
                 chg = float(parse_num(clean_nums[2])) if len(clean_nums) > 2 else 0.0
@@ -489,11 +511,19 @@ def build_themes():
                 amt = int(parse_num(clean_nums[6])) if len(clean_nums) > 6 else 0
                 prev_vol = int(parse_num(clean_nums[7])) if len(clean_nums) > 7 else 0
                 stocks.append([s_name, cur, diff, chg, bid, ask, vol, amt, prev_vol, code])
-        time.sleep(0.12)
+        time.sleep(0.1)
         if stocks:
             themes[t_name] = {"chg": t_chg, "stocks": stocks}
 
     dbg(f"[THEME-DBG] 최종 themes 개수 -> {len(themes)}개")
+    return themes
+
+
+def build_themes():
+    token, host = fetch_kiwoom_token_if_allowed()
+    themes = fetch_kiwoom_themes_and_stocks(token, host)
+    if not themes:
+        themes = build_naver_themes_fallback()
     return {"updated_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"), "themes": themes}
 
 
