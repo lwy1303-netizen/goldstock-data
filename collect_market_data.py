@@ -357,36 +357,23 @@ def fetch_themes_and_stocks():
     log(f"[THEME-DBG] 테마 수집 완료 -> {len(themes)}개")
     return themes
 
-def _extract_news_dicts(node, out: list):
-    """중첩 JSON 응답(dict/list)에서 제목(tit/title/articleTitle)이 있는 뉴스 항목을 재귀 추출"""
-    if isinstance(node, list):
-        for item in node:
-            _extract_news_dicts(item, out)
-    elif isinstance(node, dict):
-        title_raw = node.get("tit") or node.get("title") or node.get("articleTitle")
-        if isinstance(title_raw, str) and len(title_raw.strip()) >= 4:
-            out.append(node)
-        for v in node.values():
-            if isinstance(v, (dict, list)):
-                _extract_news_dicts(v, out)
-
 
 def fetch_news(last_trade_date: str = None):
     """
-    실시간 뉴스 수집:
-    - stock.naver.com / m.stock.naver.com JSON API 재귀 파싱
-    - 실패/0건 시 finance.naver.com 증시 뉴스 HTML 파싱 폴백
-    - 각 소스별 상태·건수 로그 출력
+    실시간 증시 뉴스 수집 (stock.naver.com/api/domestic/news/list 검증 구조):
+    - 허용 category: MAINNEWS -> '테마', FLASHNEWS / RANKNEWS -> '속보'
+    - 오늘 날짜 우선 조회 후 빈 결과 시 직전 거래일(last_trade_date) 및 날짜 미지정 조회
     """
     news_list = []
     seen = set()
     now_kst = datetime.now(KST)
 
-    date_list = [now_kst.strftime("%Y%m%d")]
+    date_params = [now_kst.strftime("%Y%m%d")]
     if last_trade_date:
         ltd = last_trade_date.replace("-", "")
-        if ltd and ltd not in date_list:
-            date_list.append(ltd)
+        if ltd and ltd not in date_params:
+            date_params.append(ltd)
+    date_params.append("")  # date 미지정 폴백
 
     api_headers = {
         "User-Agent": HEADERS["User-Agent"],
@@ -395,117 +382,76 @@ def fetch_news(last_trade_date: str = None):
         "Accept-Language": "ko-KR,ko;q=0.9",
     }
 
-    api_candidates = []
-    for d_ymd in date_list:
-        api_candidates.append(("테마", f"https://stock.naver.com/api/domestic/news/list?category=THEME_FOCUS&page=1&pageSize=20&date={d_ymd}"))
-        api_candidates.append(("속보", f"https://stock.naver.com/api/domestic/news/list?category=FLASHNEWS&page=1&pageSize=25&date={d_ymd}"))
+    category_map = [
+        ("MAINNEWS", "테마"),
+        ("FLASHNEWS", "속보"),
+        ("RANKNEWS", "속보"),
+    ]
 
-    api_candidates.extend([
-        ("테마", "https://m.stock.naver.com/api/news/list?category=theme&pageSize=20"),
-        ("속보", "https://m.stock.naver.com/api/news/list?category=flash&pageSize=25"),
-    ])
-
-    for ui_cat, url in api_candidates:
-        try:
-            resp = requests.get(url, headers=api_headers, timeout=8)
-            if resp.status_code != 200:
-                log(f"[NEWS-DBG] {ui_cat} API HTTP {resp.status_code} ({url.split('?')[0]})")
-                continue
-            data = resp.json()
-            raw_items = []
-            _extract_news_dicts(data, raw_items)
-            added = 0
-            for n in raw_items:
-                raw_tit = n.get("tit") or n.get("title") or n.get("articleTitle") or ""
-                title = BeautifulSoup(str(raw_tit), "html.parser").get_text().strip()
-                if not title or len(title) < 4 or title in seen:
-                    continue
-                seen.add(title)
-
-                oid = str(n.get("oid") or n.get("officeId") or "").strip()
-                aid = str(n.get("aid") or n.get("articleId") or "").strip()
-                link = (
-                    n.get("link")
-                    or n.get("url")
-                    or (f"https://n.news.naver.com/mnews/article/{oid}/{aid}" if oid and aid else "https://finance.naver.com/news/")
-                )
-                dt_str = str(n.get("dt") or n.get("datetime") or n.get("regDate") or n.get("wdate") or "")
-                digits = re.sub(r"[^0-9]", "", dt_str)
-                if len(digits) >= 12:
-                    tm = f"{digits[8:10]}:{digits[10:12]}"
-                elif ":" in dt_str and len(dt_str) <= 10:
-                    tm = dt_str.strip()
-                else:
-                    tm = now_kst.strftime("%H:%M")
-
-                news_list.append({
-                    "category": ui_cat,
-                    "title": title,
-                    "source": str(n.get("ohnm") or n.get("officeName") or n.get("press") or "네이버증권"),
-                    "time": tm,
-                    "url": link,
-                })
-                added += 1
-                if len(news_list) >= 35:
-                    break
-            if added > 0:
-                log(f"[NEWS-DBG] {ui_cat} 소스에서 {added}건 수집 (누적 {len(news_list)}건)")
-            if len(news_list) >= 20:
-                break
-        except Exception as e:
-            log(f"[NEWS-DBG] {ui_cat} API 예외: {type(e).__name__}: {e}")
-
-    # API에서 못 가져왔을 때 네이버 금융 증시 뉴스 HTML 폴백
-    if not news_list:
-        html_urls = [
-            "https://finance.naver.com/news/news_list.naver?mode=LSS2D&section_id=101&section_id2=258",
-            "https://finance.naver.com/news/mainnews.naver",
-        ]
-        for h_url in html_urls:
+    for d_ymd in date_params:
+        for api_cat, ui_cat in category_map:
+            url = (
+                f"https://stock.naver.com/api/domestic/news/list"
+                f"?category={api_cat}&page=1&pageSize=20"
+                + (f"&date={d_ymd}" if d_ymd else "")
+            )
             try:
-                resp = requests.get(h_url, headers=HEADERS, timeout=8)
-                raw_bytes = resp.content
-                try:
-                    html_txt = raw_bytes.decode("euc-kr")
-                except Exception:
-                    html_txt = raw_bytes.decode("utf-8", errors="ignore")
-                soup = BeautifulSoup(html_txt, "html.parser")
+                resp = requests.get(url, headers=api_headers, timeout=8)
+                if resp.status_code != 200:
+                    continue
+                data = resp.json()
+                articles = data.get("articles") if isinstance(data, dict) else []
+                if not isinstance(articles, list) or not articles:
+                    continue
+
                 added = 0
-                for a in soup.find_all("a", href=True):
-                    title = a.get_text(" ", strip=True)
-                    href = (a.get("href") or "").strip()
-                    if not title or len(title) < 10 or title in seen:
+                for art in articles:
+                    if not isinstance(art, dict):
                         continue
-                    if not any(k in href for k in ("news", "article", "read.naver")):
-                        continue
-                    if any(skip in title for skip in ("로그인", "회원가입", "전체기사", "이전", "다음", "증권 홈", "뉴스 홈")):
+                    raw_tit = art.get("title") or art.get("tit") or ""
+                    title = BeautifulSoup(str(raw_tit), "html.parser").get_text().strip()
+                    if not title or len(title) < 4 or title in seen:
                         continue
                     seen.add(title)
-                    if href.startswith("/"):
-                        href = "https://finance.naver.com" + href
+
+                    oid = str(art.get("officeId") or "").strip()
+                    aid = str(art.get("articleId") or "").strip()
+                    link = (
+                        f"https://n.news.naver.com/mnews/article/{oid}/{aid}"
+                        if oid and aid
+                        else "https://stock.naver.com/news"
+                    )
+
+                    dt_str = str(art.get("datetime") or art.get("dt") or "")
+                    digits = re.sub(r"[^0-9]", "", dt_str)
+                    if len(digits) >= 12:
+                        tm = f"{digits[8:10]}:{digits[10:12]}"
+                    else:
+                        tm = now_kst.strftime("%H:%M")
+
                     news_list.append({
-                        "category": "테마" if added < 8 else "속보",
+                        "category": ui_cat,
                         "title": title,
-                        "source": "네이버금융",
-                        "time": now_kst.strftime("%H:%M"),
-                        "url": href,
+                        "source": str(art.get("officeHname") or art.get("officeName") or "네이버증권"),
+                        "time": tm,
+                        "url": link,
                     })
                     added += 1
-                    if len(news_list) >= 30:
+                    if len(news_list) >= 35:
                         break
+
                 if added > 0:
-                    log(f"[NEWS-DBG] HTML 폴백({h_url.split('/')[-1]}) -> {added}건 수집")
-                    break
-                else:
-                    log(f"[NEWS-DBG] HTML 폴백({h_url.split('/')[-1]}) HTTP {resp.status_code}, 대상 링크 0건")
+                    log(f"[NEWS-DBG] {api_cat}(date={d_ymd or 'latest'}) -> {added}건 수집 (누적 {len(news_list)}건)")
             except Exception as e:
-                log(f"[NEWS-DBG] HTML 폴백 예외: {type(e).__name__}: {e}")
+                log(f"[NEWS-DBG] {api_cat} 예외: {type(e).__name__}: {e}")
+
+        if len(news_list) >= 20:
+            break
 
     t_cnt = sum(1 for x in news_list if x["category"] == "테마")
     f_cnt = sum(1 for x in news_list if x["category"] == "속보")
     log(f"[NEWS-DBG] 최종 뉴스 {len(news_list)}건 (테마 {t_cnt}건 / 속보 {f_cnt}건)")
     return news_list[:35]
-
 
 
 def match_direct_catalyst(stock_name: str, news_list: list):
