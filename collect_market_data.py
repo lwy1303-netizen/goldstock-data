@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-GoldStockInfo 자동 데이터 수집 및 장전예측 / 지금뜨는종목 / 종목복기 파이프라인 (v21)
-- 해외지수 5개(DOW JONES, NASDAQ, S&P 500, 필라델피아 반도체, VIX) 다중 엔드포인트·HTML 파싱 폴백 추가
-- KOSPI, KOSDAQ, 코스피200 선물, 원/달러 환율, 나스닥 100 선물 + 기존 indices.json 캐시 유지
+GoldStockInfo 자동 데이터 수집 및 장전예측 / 지금뜨는종목 / 종목복기 파이프라인 (v22)
+- 속보: 수집된 전체 뉴스를 빠짐없이 제공(테마 뉴스와 중복 허용)
+- 테마: 테마·종목·특징주/촉매 키워드와 연결되는 뉴스만 is_theme=True로 선별 제공
+- 기존 10개 지수(국내3 + 환율·나스닥선물2 + 해외5) 및 테마 전체 구성종목 시세 유지
 """
 
 import os
@@ -352,7 +353,6 @@ def _fetch_nasdaq_futures():
 
 
 def _fetch_overseas_index_fallback(symbol: str):
-    """해외지수(DJI, IXIC, INX, SOX, VIX) 다중 API 및 네이버 금융 월드지수 HTML 폴백"""
     sym_clean = symbol.lstrip(".")
     api_urls = [
         f"https://m.stock.naver.com/api/index/.{sym_clean}/basic",
@@ -370,7 +370,6 @@ def _fetch_overseas_index_fallback(symbol: str):
         except Exception:
             continue
 
-    # 네이버 금융 월드지수 페이지 HTML 폴백
     code_map = {
         "DJI": "SPI@DJI",
         "IXIC": "NAS@IXIC",
@@ -410,7 +409,6 @@ def _fetch_overseas_index_fallback(symbol: str):
 
 
 def fetch_indices():
-    """주요 시장 지수 10개 수집 (국내3 + 환율·나스닥선물2 + 해외5 + 기존 캐시 유지)"""
     prev_payload = load_json("indices.json", default={}) or {}
     prev_map = {
         x.get("name"): x
@@ -585,6 +583,10 @@ def _extract_theme_tokens(t_name: str):
 
 
 def _append_news_articles(articles, news_list, seen, stock_to_info, theme_tokens_list, now_kst):
+    """
+    모든 기사를 '속보'(category="속보") 목록에 누락 없이 담고(테마 뉴스와 중복 허용),
+    테마/종목/특징주 촉매에 해당하는 기사는 is_theme=True로 별도 선별 플래그를 부여합니다.
+    """
     added = 0
     for art in articles:
         if not isinstance(art, dict):
@@ -636,11 +638,11 @@ def _append_news_articles(articles, news_list, seen, stock_to_info, theme_tokens
 
         has_focus_kw = (not is_noise) and any(kw in full_txt for kw in THEME_FOCUS_KW)
         is_theme_news = bool(matched_picks) or bool(matched_theme) or has_focus_kw
-        ui_cat = "테마" if is_theme_news else "속보"
 
         news_list.append({
             "id": len(news_list) + 1,
-            "category": ui_cat,
+            "category": "속보",
+            "is_theme": is_theme_news,
             "theme": matched_theme,
             "stock": matched_picks[0]["name"] if matched_picks else "",
             "picks": matched_picks,
@@ -737,9 +739,9 @@ def fetch_news(last_trade_date: str = None, themes: list = None):
             except Exception as e:
                 log(f"[NEWS-DBG] 모바일폴백({m_cat}) 예외: {e}")
 
-    t_cnt = sum(1 for x in news_list if x["category"] == "테마")
-    f_cnt = sum(1 for x in news_list if x["category"] == "속보")
-    log(f"[NEWS-DBG] 최종 뉴스 {len(news_list)}건 (테마 {t_cnt}건 / 속보 {f_cnt}건)")
+    t_cnt = sum(1 for x in news_list if x.get("is_theme"))
+    all_cnt = len(news_list)
+    log(f"[NEWS-DBG] 최종 뉴스 {all_cnt}건 (테마선별 {t_cnt}건 / 전체속보 {all_cnt}건)")
     return news_list[:48]
 
 
