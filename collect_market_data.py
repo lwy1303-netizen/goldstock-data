@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-GoldStockInfo 자동 데이터 수집 및 장전예측 / 지금뜨는종목 / 종목복기 파이프라인 (v22)
-- 속보: 수집된 전체 뉴스를 빠짐없이 제공(테마 뉴스와 중복 허용)
-- 테마: 테마·종목·특징주/촉매 키워드와 연결되는 뉴스만 is_theme=True로 선별 제공
-- 기존 10개 지수(국내3 + 환율·나스닥선물2 + 해외5) 및 테마 전체 구성종목 시세 유지
+GoldStockInfo 자동 데이터 수집 및 장전예측 / 지금뜨는종목 / 종목복기 파이프라인 (v23)
+- 차트 분석 기간을 최대한 확장(최대 약 12개월 / 240거래일 일봉 조회 및 중·장기 고저/추세 반영)
+- 기존 10개 지수(국내3 + 환율·나스닥선물2 + 해외5), 테마 전체 구성종목 시세, 속보·테마 선별 유지
 """
 
 import os
@@ -49,6 +48,8 @@ NON_THEME_NOISE_PATTERNS = [
     "공모주", "청약", "IPO", "뉴욕증시", "美기술주", "사이버캡", "로보택시",
     "증시포차", "마감체크", "개장체크", "장중체크", "순환매", "대응전략"
 ]
+
+MAX_CANDLE_COUNT = 240  # 최대 약 12개월(240거래일) 일봉 분석
 
 
 def log(msg: str):
@@ -117,7 +118,8 @@ def get_kiwoom_token():
     return None
 
 
-def fetch_daily_candles(code: str, kiwoom_token: str = None, count: int = 25):
+def fetch_daily_candles(code: str, kiwoom_token: str = None, count: int = MAX_CANDLE_COUNT):
+    """최대 count(기본 240거래일/약 12개월) 일봉 조회 (키움 ka10081 우선 -> 네이버 금융 일봉 폴백)"""
     today_ymd = datetime.now(KST).strftime("%Y%m%d")
     if kiwoom_token:
         try:
@@ -167,7 +169,8 @@ def fetch_daily_candles(code: str, kiwoom_token: str = None, count: int = 25):
 
     try:
         end_dt = datetime.now(KST)
-        start_dt = end_dt - timedelta(days=55)
+        cal_days = max(60, int(count * 1.65))
+        start_dt = end_dt - timedelta(days=cal_days)
         url = (
             f"https://api.finance.naver.com/siseJson.naver?symbol={code}"
             f"&requestType=1&startTime={start_dt.strftime('%Y%m%d')}"
@@ -204,7 +207,7 @@ def detect_market_session(kiwoom_token: str = None):
     today_str = now.strftime("%Y-%m-%d")
     hm = now.hour * 100 + now.minute
 
-    ref_candles = fetch_daily_candles("005930", kiwoom_token=kiwoom_token, count=5)
+    ref_candles = fetch_daily_candles("005930", kiwoom_token=kiwoom_token, count=10)
     last_trade_date = ref_candles[-1]["date"] if ref_candles else today_str
     log(f"[MKT-DBG] 기준 일봉 최종 거래일: {last_trade_date} (현재 KST: {now.strftime('%Y-%m-%d %H:%M')})")
 
@@ -583,10 +586,6 @@ def _extract_theme_tokens(t_name: str):
 
 
 def _append_news_articles(articles, news_list, seen, stock_to_info, theme_tokens_list, now_kst):
-    """
-    모든 기사를 '속보'(category="속보") 목록에 누락 없이 담고(테마 뉴스와 중복 허용),
-    테마/종목/특징주 촉매에 해당하는 기사는 is_theme=True로 별도 선별 플래그를 부여합니다.
-    """
     added = 0
     for art in articles:
         if not isinstance(art, dict):
@@ -758,29 +757,49 @@ def match_direct_catalyst(stock_name: str, news_list: list):
     return False, "직접 호재 공시 없음(수급·거래대금 중심)"
 
 
-def analyze_20d_profile(candles: list):
+def analyze_extended_profile(candles: list):
+    """
+    최대 240거래일(약 12개월) 일봉 분석 (최소 20거래일 확보 시 분석):
+    - 단기(20거래일/약 1개월): ma5, ma20, avg_range20, vol_ratio20, range20_pos
+    - 중·장기(최대 240거래일/약 12개월): ma60, ma120, long_high, long_low, long_pos, lookback_days, lookback_months
+    """
     if len(candles) < 20:
         return None
+
+    lookback_days = len(candles)
+    lookback_months = max(1, round(lookback_days / 20.0))
 
     recent20 = candles[-20:]
     last = recent20[-1]
     prev = recent20[-2]
 
-    closes = [c["close"] for c in recent20]
-    highs = [c["high"] for c in recent20]
-    lows = [c["low"] for c in recent20]
-    vols = [c["volume"] for c in recent20]
-    amts = [c["amount_eok"] for c in recent20]
+    closes20 = [c["close"] for c in recent20]
+    highs20 = [c["high"] for c in recent20]
+    lows20 = [c["low"] for c in recent20]
+    vols20 = [c["volume"] for c in recent20]
+    amts20 = [c["amount_eok"] for c in recent20]
 
-    ma5 = sum(closes[-5:]) / 5.0
-    ma20 = sum(closes) / 20.0
+    closes_all = [c["close"] for c in candles]
+    highs_all = [c["high"] for c in candles]
+    lows_all = [c["low"] for c in candles]
+
+    ma5 = sum(closes20[-5:]) / 5.0
+    ma20 = sum(closes20) / 20.0
+    ma60 = (sum(closes_all[-60:]) / len(closes_all[-60:])) if len(closes_all) >= 20 else ma20
+    ma120 = (sum(closes_all[-120:]) / len(closes_all[-120:])) if len(closes_all) >= 60 else ma60
+
     gap5_pct = ((last["close"] - ma5) / ma5 * 100.0) if ma5 > 0 else 0.0
     gap20_pct = ((last["close"] - ma20) / ma20 * 100.0) if ma20 > 0 else 0.0
 
-    high20 = max(highs)
-    low20 = min(lows)
+    high20 = max(highs20)
+    low20 = min(lows20)
     from_high20_pct = ((last["close"] - high20) / high20 * 100.0) if high20 > 0 else 0.0
     range20_pos = ((last["close"] - low20) / (high20 - low20) * 100.0) if high20 > low20 else 50.0
+
+    long_high = max(highs_all)
+    long_low = min(lows_all)
+    long_pos = ((last["close"] - long_low) / (long_high - long_low) * 100.0) if long_high > long_low else 50.0
+    from_long_high_pct = ((last["close"] - long_high) / long_high * 100.0) if long_high > 0 else 0.0
 
     daily_ranges = []
     for c in recent20:
@@ -789,17 +808,20 @@ def analyze_20d_profile(candles: list):
             daily_ranges.append((c["high"] - c["low"]) / base * 100.0)
     avg_range20 = sum(daily_ranges) / len(daily_ranges) if daily_ranges else 3.5
 
-    avg_vol20 = sum(vols[:-1]) / max(1, len(vols) - 1)
+    avg_vol20 = sum(vols20[:-1]) / max(1, len(vols20) - 1)
     vol_ratio20 = (last["volume"] / avg_vol20) if avg_vol20 > 0 else 1.0
-    last_amt_eok = last["amount_eok"] if last["amount_eok"] > 0 else int(sum(amts[-3:]) / 3)
+    last_amt_eok = last["amount_eok"] if last["amount_eok"] > 0 else int(sum(amts20[-3:]) / 3)
 
     body = abs(last["close"] - last["open"])
     upper_wick = max(0, last["high"] - max(last["open"], last["close"]))
     is_bearish_heavy = (last["close"] < last["open"]) and (vol_ratio20 >= 1.5)
     is_long_wick = (upper_wick > body * 1.3) and (gap5_pct > 5.0)
+    is_long_trend_up = (last["close"] >= ma60) and (ma60 >= ma120)
 
     return {
         "last_date": last["date"],
+        "lookback_days": lookback_days,
+        "lookback_months": lookback_months,
         "close": last["close"],
         "open": last["open"],
         "high": last["high"],
@@ -807,15 +829,20 @@ def analyze_20d_profile(candles: list):
         "change_pct": ((last["close"] - prev["close"]) / prev["close"] * 100.0) if prev["close"] > 0 else 0.0,
         "ma5": round(ma5, 1),
         "ma20": round(ma20, 1),
+        "ma60": round(ma60, 1),
+        "ma120": round(ma120, 1),
         "gap5_pct": round(gap5_pct, 2),
         "gap20_pct": round(gap20_pct, 2),
         "from_high20_pct": round(from_high20_pct, 2),
         "range20_pos": round(range20_pos, 1),
+        "long_pos": round(long_pos, 1),
+        "from_long_high_pct": round(from_long_high_pct, 2),
         "avg_range20": round(avg_range20, 2),
         "vol_ratio20": round(vol_ratio20, 2),
         "amount_eok": last_amt_eok,
         "is_bearish_heavy": is_bearish_heavy,
         "is_long_wick": is_long_wick,
+        "is_long_trend_up": is_long_trend_up,
     }
 
 
@@ -829,12 +856,12 @@ def build_picks(themes: list, news_list: list, indices: list, session: dict, kiw
         regime_tag = "역풍 · 당일청산 보수대응"
         regime_desc = (
             f"지수 하락(KOSPI {kospi_rate:+.2f}%) 또는 VIX({vix_price:.2f}) 경계 구간입니다. "
-            "비중 50% 축소 · 20일 변동성 기반 종목별 맞춤 목표가 적용 · 장 종료 전 당일 100% 청산하세요."
+            "비중 50% 축소 · 최대 12개월(240거래일) 일봉·변동성 기반 목표가 적용 · 장 종료 전 당일 100% 청산하세요."
         )
     else:
         regime_tag = "우호 · 탄력 당일청산 공략"
         regime_desc = (
-            "시장 수급과 변동성이 안정적입니다. 강세 테마 주도주·눌림 구간 위주로 공략하되 "
+            "시장 수급과 변동성이 안정적입니다. 최대 12개월(240거래일) 추세·위치와 강세 테마 주도주를 함께 분석하며 "
             "오버나잇 없이 장 종료 전 전량 청산 원칙을 준수하세요."
         )
 
@@ -856,8 +883,8 @@ def build_picks(themes: list, news_list: list, indices: list, session: dict, kiw
 
     premarket_picks = []
     for code, item in list(cand_map.items())[:26]:
-        candles = fetch_daily_candles(code, kiwoom_token=kiwoom_token, count=25)
-        prof = analyze_20d_profile(candles)
+        candles = fetch_daily_candles(code, kiwoom_token=kiwoom_token, count=MAX_CANDLE_COUNT)
+        prof = analyze_extended_profile(candles)
         if not prof:
             continue
 
@@ -883,6 +910,8 @@ def build_picks(themes: list, news_list: list, indices: list, session: dict, kiw
             score += 15
         if -2.5 <= prof["gap5_pct"] <= 4.5 and prof["from_high20_pct"] >= -10.0:
             score += 25
+        if prof["is_long_trend_up"]:
+            score += 10
         if has_cat:
             score += 20
         if prof["vol_ratio20"] >= 1.1:
@@ -905,7 +934,7 @@ def build_picks(themes: list, news_list: list, indices: list, session: dict, kiw
             grade_label = "C등급 · 수급 탄력 관찰"
 
         base_tp = prof["avg_range20"] * (1.05 if has_cat else 0.90)
-        if prof["range20_pos"] >= 82.0:
+        if prof["range20_pos"] >= 82.0 or prof["long_pos"] >= 90.0:
             base_tp *= 0.85
         if headwind:
             base_tp *= 0.82
@@ -934,7 +963,7 @@ def build_picks(themes: list, news_list: list, indices: list, session: dict, kiw
         strength_parts = [
             f"{item['theme']} {'대장주' if item['is_leader'] else '핵심주'}",
             f"거래대금 {amt_eok:,}억(20일거래량 {prof['vol_ratio20']:.1f}배)",
-            f"20일 평균진폭 {prof['avg_range20']:.1f}% · 한달위치 {prof['range20_pos']:.0f}%",
+            f"약{prof['lookback_months']}개월({prof['lookback_days']}일)위치 {prof['long_pos']:.0f}% · 20일진폭 {prof['avg_range20']:.1f}%",
             cat_text,
         ]
         risk_parts = ["넥스트장~장종료 전 당일 100% 청산(오버나잇 금지)"]
@@ -955,10 +984,13 @@ def build_picks(themes: list, news_list: list, indices: list, session: dict, kiw
             "ref_price": ref_price,
             "change_pct": round(prof["change_pct"], 2),
             "amount_eok": amt_eok,
+            "lookback_days": prof["lookback_days"],
+            "lookback_months": prof["lookback_months"],
             "from_high20_pct": prof["from_high20_pct"],
             "gap5_pct": prof["gap5_pct"],
             "avg_range20": prof["avg_range20"],
             "range20_pos": prof["range20_pos"],
+            "long_pos": prof["long_pos"],
             "vol_ratio20": prof["vol_ratio20"],
             "has_catalyst": has_cat,
             "target_pct": target_pct,
@@ -1073,7 +1105,7 @@ def update_history_and_review(picks_payload: dict, session: dict, kiwoom_token: 
             win_cnt = loss_cnt = flat_cnt = avoid_cnt = 0
 
             for p in snap.get("picks", []):
-                candles = fetch_daily_candles(p["code"], kiwoom_token=kiwoom_token, count=3)
+                candles = fetch_daily_candles(p["code"], kiwoom_token=kiwoom_token, count=5)
                 day_c = next((c for c in candles if c["date"] == today_str), None)
                 if not day_c:
                     continue
