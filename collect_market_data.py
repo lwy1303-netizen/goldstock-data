@@ -543,6 +543,60 @@ def fetch_kiwoom_token_if_allowed():
     return None, ""
 
 
+def detect_latest_market_trade_date(token, host):
+    """키움 REST API(ka10081)를 최우선으로 조회해 실제 국내 증시 최종 거래일(YYYY-MM-DD) 판정"""
+    now_kst = datetime.now(KST)
+    base_dt = now_kst.strftime("%Y%m%d")
+
+    if token and host:
+        try:
+            chart_url = f"{host}/api/dostk/chart"
+            headers_10081 = {
+                "authorization": f"Bearer {token}",
+                "api-id": "ka10081",
+                "cont-yn": "N",
+                "next-key": "",
+            }
+            body_10081 = {
+                "stk_cd": "005930",
+                "base_dt": base_dt,
+                "upd_stkpc_tp": "1",
+            }
+            st, parsed, _, err = http_post_json_debug(chart_url, body_10081, headers=headers_10081)
+            if not err and isinstance(parsed, dict):
+                rows = parsed.get("stk_dt_pole_chart_qry") or []
+                if isinstance(rows, list) and rows:
+                    raw_dt = str(rows[0].get("dt") or "").strip()
+                    if len(raw_dt) == 8 and raw_dt.isdigit():
+                        fmt_dt = f"{raw_dt[:4]}-{raw_dt[4:6]}-{raw_dt[6:8]}"
+                        dbg(f"[MKT-DBG] 키움 API(ka10081) 기준 최종 거래일: {fmt_dt}")
+                        return fmt_dt, "kiwoom"
+        except Exception as e:
+            dbg(f"[MKT-DBG] 키움 API 거래일 조회 예외 -> {e}")
+
+    # 키움 토큰 미발급 환경(GitHub Actions IP 제한 등) 시 네이버 일봉 API로 실제 거래일 검증
+    url = f"https://m.stock.naver.com/api/chart/domestic/item/005930/day?startDateTime=202601010000&endDateTime=202712310000"
+    st, txt, err = http_get_debug(
+        url,
+        headers={"Origin": "https://m.stock.naver.com", "Referer": "https://m.stock.naver.com/domestic/stock/005930/total"},
+    )
+    if not err and txt:
+        try:
+            js = json.loads(txt)
+            rows = js if isinstance(js, list) else (js.get("priceInfos") or js.get("datas") or [])
+            if isinstance(rows, list) and rows:
+                last_row = rows[-1]
+                raw_dt = str(last_row.get("localDate") or last_row.get("date") or "").strip()[:8]
+                if len(raw_dt) == 8 and raw_dt.isdigit():
+                    fmt_dt = f"{raw_dt[:4]}-{raw_dt[4:6]}-{raw_dt[6:8]}"
+                    dbg(f"[MKT-DBG] 폴백 일봉 기준 최종 거래일: {fmt_dt}")
+                    return fmt_dt, "fallback"
+        except Exception:
+            pass
+
+    return "", "unknown"
+
+
 def fetch_kiwoom_themes_and_stocks(token, host):
     if not token or not host:
         return {}
@@ -811,9 +865,8 @@ def build_web_theme_fallback():
     return themes
 
 
-def build_themes():
+def build_themes(token="", host=""):
     prev_themes = load_existing_themes_map()
-    token, host = fetch_kiwoom_token_if_allowed()
     themes = fetch_kiwoom_themes_and_stocks(token, host)
     if not themes:
         themes = build_web_theme_fallback()
@@ -835,8 +888,68 @@ def build_themes():
     return {"updated_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"), "themes": themes}
 
 
-def fetch_daily_candles_analysis(code):
-    """최근 10거래일 일봉 조회: 5일선 이격, 단기 고점 대비 눌림폭, 당일/직전 시가·고가·저가·종가 반환"""
+def fetch_daily_candles_analysis(code, token="", host=""):
+    """키움 API(ka10081) 우선 조회 후 네이버 일봉 API 폴백으로 최근 일봉 및 당일 시가·고가·저가·종가 산출"""
+    if token and host:
+        try:
+            chart_url = f"{host}/api/dostk/chart"
+            headers_10081 = {
+                "authorization": f"Bearer {token}",
+                "api-id": "ka10081",
+                "cont-yn": "N",
+                "next-key": "",
+            }
+            body_10081 = {
+                "stk_cd": code,
+                "base_dt": datetime.now(KST).strftime("%Y%m%d"),
+                "upd_stkpc_tp": "1",
+            }
+            st, parsed, _, err = http_post_json_debug(chart_url, body_10081, headers=headers_10081)
+            if not err and isinstance(parsed, dict):
+                rows = parsed.get("stk_dt_pole_chart_qry") or []
+                if isinstance(rows, list) and len(rows) >= 5:
+                    recent = list(reversed(rows[:10]))
+                    closes = [abs(float(parse_num(r.get("cur_prc") or 0))) for r in recent]
+                    opens = [abs(float(parse_num(r.get("open_pric") or 0))) for r in recent]
+                    highs = [abs(float(parse_num(r.get("high_pric") or 0))) for r in recent]
+                    lows = [abs(float(parse_num(r.get("low_pric") or 0))) for r in recent]
+                    vols = [abs(float(parse_num(r.get("trde_qty") or 0))) for r in recent]
+                    closes_valid = [c for c in closes if c > 0]
+                    if len(closes_valid) >= 5:
+                        cur_close = closes_valid[-1]
+                        ma5 = sum(closes_valid[-5:]) / 5.0
+                        high10 = max(highs) if highs else max(closes_valid)
+                        diff_ma5 = (cur_close - ma5) / ma5 * 100.0 if ma5 > 0 else 0.0
+                        pullback_pct = (cur_close - high10) / high10 * 100.0 if high10 > 0 else 0.0
+                        has_surge = False
+                        anchor_open = opens[-1] if opens else cur_close
+                        for i in range(max(1, len(closes_valid) - 4), len(closes_valid)):
+                            prev_c = closes_valid[i - 1]
+                            day_c = closes_valid[i]
+                            day_o = opens[i] if i < len(opens) else prev_c
+                            day_v = vols[i] if i < len(vols) else 0
+                            day_amt_eok = (day_c * day_v) / 100000000.0
+                            day_ret = (day_c - prev_c) / prev_c * 100.0 if prev_c > 0 else 0.0
+                            if day_ret >= 6.0 and day_c > day_o and day_amt_eok >= 200.0:
+                                has_surge = True
+                                anchor_open = day_o
+                        raw_dt = str(recent[-1].get("dt") or "")[:8]
+                        fmt_dt = f"{raw_dt[:4]}-{raw_dt[4:6]}-{raw_dt[6:8]}" if len(raw_dt) == 8 else ""
+                        return {
+                            "latest_date": fmt_dt,
+                            "open": opens[-1] if opens else cur_close,
+                            "high": highs[-1] if highs else cur_close,
+                            "low": lows[-1] if lows else cur_close,
+                            "close": cur_close,
+                            "ma5": ma5,
+                            "diff_ma5": diff_ma5,
+                            "pullback_pct": pullback_pct,
+                            "has_surge_candle": has_surge,
+                            "anchor_open": anchor_open,
+                        }
+        except Exception:
+            pass
+
     url = f"https://m.stock.naver.com/api/chart/domestic/item/{code}/day?startDateTime=202601010000&endDateTime=202712310000"
     st, txt, err = http_get_debug(
         url,
@@ -879,9 +992,10 @@ def fetch_daily_candles_analysis(code):
                 anchor_open = day_o
 
         latest_row = recent[-1]
-        latest_date = str(latest_row.get("localDate") or latest_row.get("date") or "")[:8]
+        raw_dt = str(latest_row.get("localDate") or latest_row.get("date") or "")[:8]
+        fmt_dt = f"{raw_dt[:4]}-{raw_dt[4:6]}-{raw_dt[6:8]}" if len(raw_dt) == 8 else ""
         return {
-            "latest_date": latest_date,
+            "latest_date": fmt_dt,
             "open": opens[-1] if opens else cur_close,
             "high": highs[-1] if highs else cur_close,
             "low": lows[-1] if lows else cur_close,
@@ -928,7 +1042,7 @@ def analyze_market_regime(indices_list):
     return is_headwind, reasons
 
 
-def build_picks(themes_map, news_items, indices_list=None):
+def build_picks(themes_map, news_items, indices_list=None, token="", host=""):
     """장전(넥스트장)~오후 1시 데이트레이딩 & 당일 전량 청산(오버나잇 금지) 기준 추천종목 산출"""
     is_headwind, market_reasons = analyze_market_regime(indices_list)
 
@@ -960,12 +1074,11 @@ def build_picks(themes_map, news_items, indices_list=None):
             code = str(s[9] or "").strip()
             if not name or len(code) != 6 or code in seen_codes or cur <= 0:
                 continue
-            # 데이트레이딩 호가 유동성 확보 위해 최소 거래대금 100억 이상만 선별
             if amt_eok < 100.0:
                 continue
             seen_codes.add(code)
 
-            candle = fetch_daily_candles_analysis(code)
+            candle = fetch_daily_candles_analysis(code, token, host)
             time.sleep(0.06)
 
             verified_news = find_verified_catalyst_news(code, name, news_items)
@@ -975,7 +1088,6 @@ def build_picks(themes_map, news_items, indices_list=None):
             pullback = candle["pullback_pct"] if candle else -3.0
             has_surge = candle["has_surge_candle"] if candle else (chg >= 6.0 and amt_eok >= 300.0)
 
-            # 데이트레이딩 관점 차트 위치: 단기 과열 vs 5일선 하회 약세 vs 오전 눌림목 반등 구간
             is_overheated = (chg >= 15.0) or (ma5_diff >= 8.5)
             is_weak_below_ma5 = (ma5_diff < -2.2) or (pullback < -14.0)
             is_day_pullback = (
@@ -1049,7 +1161,6 @@ def build_picks(themes_map, news_items, indices_list=None):
             if is_headwind:
                 cautions.append("지수·VIX 역풍 구간(비중 50% 축소·짧은 손절 준수)")
 
-            # 데이트레이딩 전용 타이트 시나리오 (오전 눌림 진입 -> +4.5~6% 익절 / -2.5~3% 손절)
             if is_overheated:
                 buy_zone_str = "매수 보류 (과열 관망)"
                 target_str = "5일선 안착 확인 후 재산출"
@@ -1108,32 +1219,62 @@ def build_picks(themes_map, news_items, indices_list=None):
     }
 
 
-def update_history_and_build_review(picks_payload):
-    """추천종목 히스토리 저장 및 장 마감 후 실제 주가 흐름과 대조한 종목복기(review.json) 생성"""
+def is_weekend_date_str(dt_str):
+    try:
+        dt_obj = datetime.strptime(dt_str[:10], "%Y-%m-%d")
+        return dt_obj.weekday() >= 5  # 5: 토요일, 6: 일요일
+    except Exception:
+        return False
+
+
+def update_history_and_build_review(picks_payload, last_trade_date, date_source, token="", host=""):
+    """키움 API/일봉 기준 실제 거래일(last_trade_date)과 장 마감(15:30 이후)을 검증하여 휴장일 가짜 복기 차단"""
     now_kst = datetime.now(KST)
     today_str = now_kst.strftime("%Y-%m-%d")
+    is_trading_day_today = bool(last_trade_date) and (last_trade_date == today_str) and (not is_weekend_date_str(today_str))
+    is_market_closed_today = is_trading_day_today and ((now_kst.hour > 15) or (now_kst.hour == 15 and now_kst.minute >= 30))
+
     history_path = "data/picks_history.json"
-    history = load_json_safe(history_path, {})
-    if not isinstance(history, dict):
-        history = {}
+    raw_history = load_json_safe(history_path, {})
+    if not isinstance(raw_history, dict):
+        raw_history = {}
+
+    # 주말 및 실제 거래일과 일치하지 않는 잘못된 휴장일 스냅샷 자동 정리
+    history = {}
+    for d_key, d_val in raw_history.items():
+        if is_weekend_date_str(d_key):
+            dbg(f"[REVIEW-DBG] 휴장일(주말) 더미 스냅샷 제거: {d_key}")
+            continue
+        snap_trade_dt = str((d_val or {}).get("trade_date") or d_key)
+        if snap_trade_dt != d_key:
+            dbg(f"[REVIEW-DBG] 비영업일 불일치 스냅샷 제거: {d_key} (실제거래일 {snap_trade_dt})")
+            continue
+        history[d_key] = d_val
 
     current_picks = picks_payload.get("picks") or []
-    # 오늘 날짜 스냅샷이 아직 없거나 오전 장중(13시 이전)이라면 예측 기준 스냅샷을 갱신/보존
-    if today_str not in history or now_kst.hour < 13:
-        history[today_str] = {
-            "recorded_at": picks_payload.get("updated_at") or now_kst.strftime("%Y-%m-%d %H:%M:%S"),
-            "market_regime": picks_payload.get("market_regime", "normal"),
-            "market_reasons": picks_payload.get("market_reasons", []),
-            "picks": current_picks,
-        }
-        # 최근 14거래일 분량만 유지
-        sorted_dates_keep = sorted(history.keys(), reverse=True)[:14]
-        history = {d: history[d] for d in sorted_dates_keep}
-        with open(history_path, "w", encoding="utf-8") as f:
-            json.dump(history, f, ensure_ascii=False, indent=2)
+    # 오늘이 실제 영업일일 때만 오전(13시 이전) 또는 첫 실행 스냅샷을 저장
+    if is_trading_day_today:
+        if today_str not in history or now_kst.hour < 13:
+            history[today_str] = {
+                "trade_date": last_trade_date,
+                "recorded_at": picks_payload.get("updated_at") or now_kst.strftime("%Y-%m-%d %H:%M:%S"),
+                "market_regime": picks_payload.get("market_regime", "normal"),
+                "market_reasons": picks_payload.get("market_reasons", []),
+                "picks": current_picks,
+            }
+
+    sorted_dates_keep = sorted(history.keys(), reverse=True)[:14]
+    history = {d: history[d] for d in sorted_dates_keep}
+    with open(history_path, "w", encoding="utf-8") as f:
+        json.dump(history, f, ensure_ascii=False, indent=2)
 
     review_dates = []
     for dt_str in sorted(history.keys(), reverse=True)[:7]:
+        # 오늘이 실제 영업일이더라도 아직 장 마감(15:30) 전이면 당일 복기는 확정하지 않고 건너뜀
+        if dt_str == today_str and not is_market_closed_today:
+            dbg(f"[REVIEW-DBG] 금일({dt_str}) 장 진행 중(15:30 이전)이므로 장 마감 후 복기 확정 대기")
+            continue
+
         snap = history.get(dt_str) or {}
         snap_picks = snap.get("picks") or []
         reviewed_items = []
@@ -1147,11 +1288,10 @@ def update_history_and_build_review(picks_payload):
             name = str(p.get("name") or "").strip()
             base_price = int(p.get("price") or 0)
             grade_code = str(p.get("gradeCode") or "B").upper()
-            buy1 = int(p.get("buy1Price") or 0)
             target_p = int(p.get("targetNum") or 0)
             stop_p = int(p.get("stopNum") or 0)
 
-            candle = fetch_daily_candles_analysis(code) if code else None
+            candle = fetch_daily_candles_analysis(code, token, host) if code else None
             time.sleep(0.05)
 
             actual_open = int(candle["open"]) if candle else base_price
@@ -1236,32 +1376,58 @@ def update_history_and_build_review(picks_payload):
             "items": reviewed_items,
         })
 
-    dbg(f"[REVIEW-DBG] 종목복기 데이터 생성 완료 -> {len(review_dates)}일치")
+    if not is_trading_day_today:
+        market_status_msg = f"오늘은 휴장일({today_str})입니다. 장이 열리지 않아 신규 복기를 생성하지 않으며, 직전 실제 영업일({last_trade_date or '없음'}) 기준 데이터만 유지합니다."
+    elif not is_market_closed_today:
+        market_status_msg = f"금일({today_str})은 실제 영업일이며 장 마감(15:30) 전입니다. 15:30 장 마감 후 당일 추천종목 대비 실제 주가 흐름 복기가 자동 확정됩니다."
+    else:
+        market_status_msg = f"금일({today_str}) 장 마감 기준 실제 시가·고가·저가·종가 복기가 완료되었습니다."
+
+    dbg(f"[REVIEW-DBG] 종목복기 생성 완료 -> {len(review_dates)}일치 / 상태: {market_status_msg}")
     return {
         "updated_at": now_kst.strftime("%Y-%m-%d %H:%M:%S"),
+        "is_trading_day": is_trading_day_today,
+        "last_trade_date": last_trade_date,
+        "date_source": date_source,
+        "market_status_msg": market_status_msg,
         "reviews": review_dates,
     }
 
 
 if __name__ == "__main__":
     dbg("=== 시장 데이터 수집 시작 ===")
+    token, host = fetch_kiwoom_token_if_allowed()
+    last_trade_date, date_source = detect_latest_market_trade_date(token, host)
+
     indices_payload = build_indices()
     with open("data/indices.json", "w", encoding="utf-8") as f:
         json.dump(indices_payload, f, ensure_ascii=False, indent=2)
-    themes_payload = build_themes()
+
+    themes_payload = build_themes(token, host)
     with open("data/themes.json", "w", encoding="utf-8") as f:
         json.dump(themes_payload, f, ensure_ascii=False, indent=2)
+
     news_payload = build_news(themes_payload.get("themes"))
     with open("data/news.json", "w", encoding="utf-8") as f:
         json.dump(news_payload, f, ensure_ascii=False, indent=2)
+
     picks_payload = build_picks(
         themes_payload.get("themes"),
         news_payload.get("items"),
         indices_payload.get("indices"),
+        token,
+        host,
     )
     with open("data/picks.json", "w", encoding="utf-8") as f:
         json.dump(picks_payload, f, ensure_ascii=False, indent=2)
-    review_payload = update_history_and_build_review(picks_payload)
+
+    review_payload = update_history_and_build_review(
+        picks_payload,
+        last_trade_date,
+        date_source,
+        token,
+        host,
+    )
     with open("data/review.json", "w", encoding="utf-8") as f:
         json.dump(review_payload, f, ensure_ascii=False, indent=2)
     dbg("=== Done generating data/*.json ===")
