@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-GoldStockInfo 자동 데이터 수집 및 장전예측 / 지금뜨는종목 / 종목복기 파이프라인 (v13)
-- 주요 지수 10개 + 강세 테마 + 실시간 뉴스(가짜 호재 차단)
+GoldStockInfo 자동 데이터 수집 및 장전예측 / 지금뜨는종목 / 종목복기 파이프라인 (v14)
+- 주요 지수 10개 + 강세 테마 + 실시간 뉴스(stock.naver.com FLASHNEWS/THEME_FOCUS + HTML 폴백)
 - 최근 20거래일(한 달) 일봉 기반 종목별 변동성/고저 위치/거래량 분석 및 차등 목표·손절 산출
 - 장 운영 시간(평일 08:00~15:30) 외(장종료 후·장전·휴장일)에는 '지금뜨는종목' 자동 비움 & 대기 상태 전환
 - 키움 API(폴백: 네이버 일봉) 실제 거래일 검증으로 휴장일 복기 차단 및 AI 구조화 브리핑 생성
@@ -11,9 +11,6 @@ GoldStockInfo 자동 데이터 수집 및 장전예측 / 지금뜨는종목 / �
 import os
 import re
 import json
-import math
-import time
-import random
 from datetime import datetime, timedelta, timezone
 import requests
 from bs4 import BeautifulSoup
@@ -85,7 +82,7 @@ def safe_int(val, default=0):
 
 def get_kiwoom_token():
     appkey = os.getenv("KIWOOM_APPKEY", "").strip()
-    secret = os.getenv("KIWOOM_SECRET", "").strip()
+    secret = (os.getenv("KIWOOM_SECRET", "") or os.getenv("KIWOOM_SECRETKEY", "")).strip()
     if not appkey or not secret:
         return None
     try:
@@ -327,9 +324,13 @@ def fetch_themes_and_stocks():
                     sname = str(st.get("stockName") or st.get("name") or "").strip()
                     sprice = safe_int(st.get("closePrice") or st.get("nowVal") or 0)
                     srate = safe_float(st.get("fluctuationsRatio") or st.get("changeRate") or 0)
-                    samt = safe_int(st.get("accumulatedTradingValue") or 0)
-                    if amt_raw := st.get("accumulatedTradingValue"):
-                        samt_eok = safe_int(str(amt_raw).replace("백만", "")) // 100 if "백만" in str(amt_raw) else safe_int(amt_raw)
+                    amt_raw = st.get("accumulatedTradingValue")
+                    if amt_raw is not None:
+                        samt_eok = (
+                            safe_int(str(amt_raw).replace("백만", "")) // 100
+                            if "백만" in str(amt_raw)
+                            else safe_int(amt_raw)
+                        )
                     else:
                         samt_eok = 0
                     if code and sname:
@@ -357,42 +358,147 @@ def fetch_themes_and_stocks():
     return themes
 
 
-def fetch_news():
-    """실시간 뉴스 수집 (테마 + 속보)"""
+def _parse_news_items(arr, cat: str, seen: set, out: list):
+    if not isinstance(arr, list):
+        return 0
+    added = 0
+    for n in arr:
+        if not isinstance(n, dict):
+            continue
+        raw_tit = n.get("tit") or n.get("title") or n.get("articleTitle") or ""
+        title = BeautifulSoup(str(raw_tit), "html.parser").get_text().strip()
+        if not title or title in seen:
+            continue
+        seen.add(title)
+        oid = str(n.get("oid") or n.get("officeId") or "").strip()
+        aid = str(n.get("aid") or n.get("articleId") or "").strip()
+        link = (
+            n.get("link")
+            or n.get("url")
+            or (f"https://n.news.naver.com/mnews/article/{oid}/{aid}" if oid and aid else "https://finance.naver.com/news/")
+        )
+        dt_str = str(n.get("dt") or n.get("datetime") or n.get("regDate") or "")
+        digits = re.sub(r"[^0-9]", "", dt_str)
+        if len(digits) >= 12:
+            tm = f"{digits[8:10]}:{digits[10:12]}"
+        elif ":" in dt_str and len(dt_str) <= 10:
+            tm = dt_str.strip()
+        else:
+            tm = datetime.now(KST).strftime("%H:%M")
+
+        out.append({
+            "category": cat,
+            "title": title,
+            "source": str(n.get("ohnm") or n.get("officeName") or n.get("press") or "네이버증권"),
+            "time": tm,
+            "url": link,
+        })
+        added += 1
+    return added
+
+
+def fetch_news(last_trade_date: str = None):
+    """
+    실시간 뉴스 수집 (다중 엔드포인트 + HTML 폴백):
+    1) stock.naver.com/api/domestic/news/list (THEME_FOCUS / FLASHNEWS)
+    2) m.stock.naver.com/api/news/list 폴백
+    3) finance.naver.com 실시간 속보 HTML 파싱 폴백
+    """
     news_list = []
     seen = set()
-    endpoints = [
-        ("테마", "https://m.stock.naver.com/api/news/list?category=theme&pageSize=20"),
-        ("속보", "https://m.stock.naver.com/api/news/list?category=flash&pageSize=25"),
-    ]
-    for cat, url in endpoints:
+    now_kst = datetime.now(KST)
+    date_candidates = [now_kst.strftime("%Y%m%d")]
+    if last_trade_date:
+        ltd_ymd = last_trade_date.replace("-", "")
+        if ltd_ymd not in date_candidates:
+            date_candidates.append(ltd_ymd)
+
+    api_headers = {
+        **HEADERS,
+        "Accept": "application/json, text/plain, */*",
+        "Referer": "https://stock.naver.com/",
+    }
+
+    # 1. stock.naver.com 국내 뉴스 API (THEME_FOCUS -> 테마, FLASHNEWS -> 속보)
+    for d_ymd in date_candidates:
+        if len(news_list) >= 25:
+            break
+        for api_cat, ui_cat in [("THEME_FOCUS", "테마"), ("FLASHNEWS", "속보")]:
+            url = (
+                f"https://stock.naver.com/api/domestic/news/list"
+                f"?category={api_cat}&page=1&pageSize=20&date={d_ymd}"
+            )
+            try:
+                r = requests.get(url, headers=api_headers, timeout=8)
+                if r.status_code != 200:
+                    continue
+                data = r.json()
+                arr = (
+                    data
+                    if isinstance(data, list)
+                    else (data.get("items") or data.get("newsList") or data.get("result") or data.get("list") or [])
+                )
+                cnt = _parse_news_items(arr, ui_cat, seen, news_list)
+                if cnt > 0:
+                    log(f"[NEWS-DBG] {api_cat}({d_ymd}) -> {cnt}건 추가")
+            except Exception:
+                pass
+
+    # 2. 부족 시 m.stock.naver.com 엔드포인트 보조 조회
+    if len(news_list) < 10:
+        for ui_cat, url in [
+            ("테마", "https://m.stock.naver.com/api/news/list?category=theme&pageSize=20"),
+            ("속보", "https://m.stock.naver.com/api/news/list?category=flash&pageSize=25"),
+        ]:
+            try:
+                r = requests.get(url, headers=api_headers, timeout=8)
+                if r.status_code != 200:
+                    continue
+                data = r.json()
+                arr = (
+                    data
+                    if isinstance(data, list)
+                    else (data.get("items") or data.get("newsList") or data.get("result") or [])
+                )
+                cnt = _parse_news_items(arr, ui_cat, seen, news_list)
+                if cnt > 0:
+                    log(f"[NEWS-DBG] MOB_{ui_cat} -> {cnt}건 추가")
+            except Exception:
+                pass
+
+    # 3. API 모두 실패 시 finance.naver.com 실시간 속보 HTML 파싱 폴백
+    if len(news_list) == 0:
         try:
-            r = requests.get(url, headers=HEADERS, timeout=8)
-            arr = r.json()
-            if isinstance(arr, dict):
-                arr = arr.get("items") or arr.get("newsList") or []
-            for n in arr:
-                title = BeautifulSoup(str(n.get("tit") or n.get("title") or ""), "html.parser").get_text().strip()
+            html_url = "https://finance.naver.com/news/news_list.naver?mode=LSS2D&section_id=101&section_id2=258"
+            r = requests.get(html_url, headers=HEADERS, timeout=8)
+            r.encoding = "euc-kr"
+            soup = BeautifulSoup(r.text, "html.parser")
+            for idx_a, a in enumerate(soup.select("dl.newsList dd.articleSubject a, dl.newsList dt.articleSubject a")):
+                title = a.get_text(strip=True)
+                href = a.get("href", "")
                 if not title or title in seen:
                     continue
                 seen.add(title)
-                oid = str(n.get("oid") or n.get("officeId") or "")
-                aid = str(n.get("aid") or n.get("articleId") or "")
-                link = n.get("link") or (
-                    f"https://n.news.naver.com/mnews/article/{oid}/{aid}" if oid and aid else "https://finance.naver.com/news/"
-                )
-                dt_str = str(n.get("dt") or n.get("datetime") or "")
-                tm = f"{dt_str[8:10]}:{dt_str[10:12]}" if len(dt_str) >= 12 else datetime.now(KST).strftime("%H:%M")
+                if href.startswith("/"):
+                    href = "https://finance.naver.com" + href
+                ui_cat = "테마" if idx_a < 8 else "속보"
                 news_list.append({
-                    "category": cat,
+                    "category": ui_cat,
                     "title": title,
-                    "source": str(n.get("ohnm") or n.get("officeName") or "네이버증권"),
-                    "time": tm,
-                    "url": link,
+                    "source": "네이버금융",
+                    "time": now_kst.strftime("%H:%M"),
+                    "url": href,
                 })
-        except Exception:
-            pass
-    log(f"[NEWS-DBG] 최종 뉴스 {len(news_list)}건")
+                if len(news_list) >= 30:
+                    break
+            if news_list:
+                log(f"[NEWS-DBG] HTML 폴백 파싱 성공 -> {len(news_list)}건")
+        except Exception as e:
+            log(f"[NEWS-DBG] HTML 폴백 예외: {e}")
+
+    t_cnt = sum(1 for x in news_list if x["category"] == "테마")
+    f_cnt = sum(1 for x in news_list if x["category"] == "속보")
+    log(f"[NEWS-DBG] 최종 뉴스 {len(news_list)}건 (테마 {t_cnt}건 / 속보 {f_cnt}건)")
     return news_list[:35]
 
 
@@ -729,7 +835,6 @@ def update_history_and_review(picks_payload: dict, session: dict, kiwoom_token: 
         log(f"[REVIEW-DBG] 휴장일 더미 스냅샷 제거: {today_str}")
 
     if session["is_open_day"]:
-        # 당일 최초 장전예측 스냅샷이 없으면 저장 (장중 변동으로 원본 예측이 덮어써지지 않게 보호)
         if today_str not in history or not history[today_str].get("picks"):
             history[today_str] = {
                 "date": today_str,
@@ -740,7 +845,6 @@ def update_history_and_review(picks_payload: dict, session: dict, kiwoom_token: 
             }
             log(f"[REVIEW-DBG] 영업일({today_str}) 장전예측 기준 스냅샷 기록 완료")
 
-        # 15:30 장 마감 이후 실제 시세와 대조하여 복기 확정
         if session["is_after_close"]:
             snap = history[today_str]
             reviewed_items = []
@@ -842,7 +946,6 @@ def update_history_and_review(picks_payload: dict, session: dict, kiwoom_token: 
 
     save_json("picks_history.json", history)
 
-    # 확정된 복기 일자 목록 정렬
     confirmed_days = [
         v["summary"]
         for k, v in sorted(history.items(), reverse=True)
@@ -882,7 +985,7 @@ def main():
 
     indices = fetch_indices()
     themes = fetch_themes_and_stocks()
-    news = fetch_news()
+    news = fetch_news(last_trade_date=session["last_trade_date"])
     picks = build_picks(themes, news, indices, session, kiwoom_token=kiwoom_token)
     review = update_history_and_review(picks, session, kiwoom_token=kiwoom_token)
 
