@@ -28,6 +28,20 @@ def http_get(url, headers=None, timeout=10, encoding="utf-8"):
         return raw.decode("euc-kr", errors="replace")
 
 
+def http_post_json(url, payload, headers=None, timeout=10):
+    hdrs = {
+        "Content-Type": "application/json;charset=UTF-8",
+        "User-Agent": UA,
+    }
+    if headers:
+        hdrs.update(headers)
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=data, headers=hdrs, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read().decode("utf-8", errors="replace")
+        return json.loads(raw)
+
+
 def parse_num(s):
     s = re.sub(r"[^\d.-]", "", str(s or ""))
     if not s or s in ("-", "."):
@@ -52,9 +66,11 @@ def fmt_card(label, val, chg, pct, is_comma_int=False):
 
 
 def fetch_investor_supply(sosok="01", title="코스피 투자자 수급 (억)"):
-    # sosok: 01=코스피, 02=코스닥
     try:
-        html = http_get(f"https://finance.naver.com/sise/sise_index.naver?code={'KOSPI' if sosok == '01' else 'KOSDAQ'}", encoding="euc-kr")
+        html = http_get(
+            f"https://finance.naver.com/sise/sise_index.naver?code={'KOSPI' if sosok == '01' else 'KOSDAQ'}",
+            encoding="euc-kr",
+        )
         m_frg = re.search(r"외국인.*?([+-]?[\d,]+)\s*억", html, flags=re.S)
         m_org = re.search(r"기관.*?([+-]?[\d,]+)\s*억", html, flags=re.S)
         m_ind = re.search(r"개인.*?([+-]?[\d,]+)\s*억", html, flags=re.S)
@@ -75,8 +91,6 @@ def fetch_investor_supply(sosok="01", title="코스피 투자자 수급 (억)"):
 
 def build_indices():
     out = []
-
-    # 1. 국내 지수 & 선물 (polling API)
     dom_targets = [
         ("KOSPI", "https://polling.finance.naver.com/api/realtime?query=SERVICE_INDEX:KOSPI"),
         ("KOSDAQ", "https://polling.finance.naver.com/api/realtime?query=SERVICE_INDEX:KOSDAQ"),
@@ -97,17 +111,18 @@ def build_indices():
         except Exception as e:
             print(f"[WARN] Dom {label} skip: {e}")
 
-    # 2. 코스피 / 코스닥 투자자 수급
     for sosok, label in [("01", "코스피 투자자 수급 (억)"), ("02", "코스닥 투자자 수급 (억)")]:
         sup = fetch_investor_supply(sosok, label)
         if sup:
             out.append(sup)
 
-    # 3. 원/달러 환율 & WTI 유가 (marketindex HTML 파싱으로 안정화)
     try:
         m_html = http_get("https://finance.naver.com/marketindex/", encoding="euc-kr")
-        # USD/KRW
-        m_usd = re.search(r'class="head usd".*?class="value">([\d,.]+)</span>.*?class="change">\s*([\d,.]+)</span>.*?class="blind">(상승|하락|보합)', m_html, flags=re.S)
+        m_usd = re.search(
+            r'class="head usd".*?class="value">([\d,.]+)</span>.*?class="change">\s*([\d,.]+)</span>.*?class="blind">(상승|하락|보합)',
+            m_html,
+            flags=re.S,
+        )
         if m_usd:
             v = parse_num(m_usd.group(1))
             c = parse_num(m_usd.group(2))
@@ -115,8 +130,12 @@ def build_indices():
                 c = -abs(c)
             pct = (c / (v - c) * 100.0) if (v - c) else 0.0
             out.append(fmt_card("원/달러 환율", v, c, pct))
-        # WTI
-        m_wti = re.search(r'class="head oil".*?class="value">([\d,.]+)</span>.*?class="change">\s*([\d,.]+)</span>.*?class="blind">(상승|하락|보합)', m_html, flags=re.S)
+
+        m_wti = re.search(
+            r'class="head oil".*?class="value">([\d,.]+)</span>.*?class="change">\s*([\d,.]+)</span>.*?class="blind">(상승|하락|보합)',
+            m_html,
+            flags=re.S,
+        )
         if m_wti:
             v = parse_num(m_wti.group(1))
             c = parse_num(m_wti.group(2))
@@ -127,7 +146,6 @@ def build_indices():
     except Exception as e:
         print(f"[WARN] Marketindex HTML skip: {e}")
 
-    # 4. 해외 주요 지수 (네이버 월드 HTML / 모바일 API 폴백)
     world_targets = [
         ("나스닥 100 선물", "NQcv1"),
         ("DOW JONES", "DJI@DJI"),
@@ -142,7 +160,12 @@ def build_indices():
             f"https://api.stock.naver.com/futures/{sym}/basic",
         ]:
             try:
-                js = json.loads(http_get(api_url, headers={"Origin": "https://m.stock.naver.com", "Referer": "https://m.stock.naver.com/"}))
+                js = json.loads(
+                    http_get(
+                        api_url,
+                        headers={"Origin": "https://m.stock.naver.com", "Referer": "https://m.stock.naver.com/"},
+                    )
+                )
                 val = parse_num(js.get("closePrice") or js.get("nowVal") or js.get("calcPrice"))
                 chg = parse_num(js.get("compareToPreviousClosePrice") or js.get("changeVal"))
                 pct = parse_num(js.get("fluctuationsRatio") or js.get("changeRate"))
@@ -164,66 +187,167 @@ def build_indices():
 
 def build_news():
     items = []
-    # 1순위: 네이버 증권 모바일 속보 JSON API (주말/장외에도 항상 최신 목록 반환)
-    try:
-        api_url = "https://m.stock.naver.com/api/news/list?category=FLASHNEWS&page=1&pageSize=24"
-        js = json.loads(http_get(api_url, headers={"Origin": "https://m.stock.naver.com", "Referer": "https://m.stock.naver.com/"}))
-        news_list = js if isinstance(js, list) else (js.get("items") or js.get("newsList") or [])
-        for idx, row in enumerate(news_list[:24], start=1):
-            title = re.sub(r"<[^>]+>", "", str(row.get("tit") or row.get("title") or "")).strip()
-            if not title:
-                continue
-            sub = re.sub(r"<[^>]+>", "", str(row.get("subcontent") or row.get("summary") or title)).strip()
-            oid = str(row.get("oid") or row.get("officeId") or "")
-            aid = str(row.get("aid") or row.get("articleId") or "")
-            url = f"https://n.news.naver.com/mnews/article/{oid}/{aid}" if (oid and aid) else "https://finance.naver.com/news/news_list.naver?mode=LSS2D&section_id=101&section_id2=258"
-            dt_raw = str(row.get("dt") or row.get("datetime") or "")
-            tm = f"{dt_raw[8:10]}:{dt_raw[10:12]}" if len(dt_raw) >= 12 else datetime.now(KST).strftime("%H:%M")
-            items.append({
-                "id": idx,
-                "category": "속보",
-                "theme": "실시간 시황",
-                "stock": str(row.get("ohnm") or row.get("officeName") or "시장 속보"),
-                "picks": [],
-                "time": tm,
-                "url": url,
-                "title": title,
-                "summary": sub[:140],
-                "detail": f"{title}\n\n{sub}",
-            })
-    except Exception as e:
-        print(f"[WARN] Mobile news API skip: {e}")
-
-    # 2순위 폴백: PC 네이버 금융 속보 HTML
-    if not items:
+    endpoints = [
+        "https://stock.naver.com/api/domestic/news/list?category=FLASHNEWS&page=1&pageSize=24",
+        "https://m.stock.naver.com/api/news/list?category=FLASHNEWS&page=1&pageSize=24",
+    ]
+    for api_url in endpoints:
         try:
-            html = http_get("https://finance.naver.com/news/news_list.naver?mode=LSS2D&section_id=101&section_id2=258", encoding="euc-kr")
-            pairs = re.findall(r'class="articleSubject"[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>', html, flags=re.S)
-            for idx, (href, raw_t) in enumerate(pairs[:24], start=1):
-                title = re.sub(r"<[^>]+>", "", raw_t).strip()
+            js = json.loads(
+                http_get(
+                    api_url,
+                    headers={"Origin": "https://stock.naver.com", "Referer": "https://stock.naver.com/news/flashnews"},
+                )
+            )
+            news_list = js if isinstance(js, list) else (js.get("items") or js.get("newsList") or js.get("result") or [])
+            if isinstance(news_list, dict):
+                news_list = news_list.get("items") or news_list.get("newsList") or []
+            for idx, row in enumerate(news_list[:24], start=1):
+                title = re.sub(r"<[^>]+>", "", str(row.get("tit") or row.get("title") or "")).strip()
                 if not title:
                     continue
-                full_url = href if href.startswith("http") else f"https://finance.naver.com{href}"
+                sub = re.sub(r"<[^>]+>", "", str(row.get("subcontent") or row.get("summary") or title)).strip()
+                oid = str(row.get("oid") or row.get("officeId") or "")
+                aid = str(row.get("aid") or row.get("articleId") or "")
+                url = (
+                    f"https://n.news.naver.com/mnews/article/{oid}/{aid}"
+                    if (oid and aid)
+                    else "https://stock.naver.com/news/flashnews"
+                )
+                dt_raw = str(row.get("dt") or row.get("datetime") or "")
+                tm = f"{dt_raw[8:10]}:{dt_raw[10:12]}" if len(dt_raw) >= 12 else datetime.now(KST).strftime("%H:%M")
                 items.append({
                     "id": idx,
                     "category": "속보",
                     "theme": "실시간 시황",
-                    "stock": "시장 속보",
+                    "stock": str(row.get("ohnm") or row.get("officeName") or "시장 속보"),
                     "picks": [],
-                    "time": datetime.now(KST).strftime("%H:%M"),
-                    "url": full_url,
+                    "time": tm,
+                    "url": url,
                     "title": title,
-                    "summary": title,
-                    "detail": title,
+                    "summary": sub[:140],
+                    "detail": f"{title}\n\n{sub}",
                 })
+            if items:
+                break
         except Exception as e:
-            print(f"[WARN] PC news HTML skip: {e}")
+            print(f"[WARN] News endpoint skip ({api_url}): {e}")
 
     return {"updated_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"), "items": items}
 
 
+def fetch_kiwoom_token():
+    appkey = os.environ.get("KIWOOM_APPKEY", "").strip()
+    secret = os.environ.get("KIWOOM_SECRETKEY", "").strip()
+    if not appkey or not secret:
+        print("[INFO] Kiwoom keys not set in env.")
+        return None
+
+    for token_url in [
+        "https://api.kiwoom.com/oauth2/token",
+        "https://mockapi.kiwoom.com/oauth2/token",
+    ]:
+        try:
+            res = http_post_json(
+                token_url,
+                {
+                    "grant_type": "client_credentials",
+                    "appkey": appkey,
+                    "secretkey": secret,
+                },
+            )
+            token = res.get("token") or res.get("access_token")
+            if token:
+                print(f"[INFO] Kiwoom token acquired via {token_url}")
+                return token
+        except Exception as e:
+            print(f"[WARN] Kiwoom token failed ({token_url}): {e}")
+    return None
+
+
+def fetch_kiwoom_themes_and_stocks(token):
+    """
+    키움 REST API에서 테마 및 구성종목 등락률 조회 시도.
+    엔드포인트/TR 규격이 환경과 맞지 않거나 예외가 발생하면 빈 dict를 반환해 네이버 수집기로 폴백합니다.
+    """
+    if not token:
+        return {}
+    try:
+        headers = {
+            "authorization": f"Bearer {token}",
+            "api-id": "ka90001",
+            "cont-yn": "N",
+            "next-key": "",
+        }
+        body = {
+            "qry_tp": "0",
+            "stk_cd": "",
+            "date_tp": "1",
+            "thema_nm": "",
+            "flu_pl_amt_tp": "1",
+        }
+        res = http_post_json("https://api.kiwoom.com/api/dostk/thme", body, headers=headers)
+        rows = res.get("thema_grp") or res.get("output") or res.get("list") or []
+        if not isinstance(rows, list) or not rows:
+            print("[INFO] Kiwoom theme list empty/unmatched; falling back to Naver.")
+            return {}
+
+        themes = {}
+        for r in rows[:28]:
+            t_name = str(r.get("thema_nm") or r.get("name") or "").strip()
+            if not t_name:
+                continue
+            t_chg = float(parse_num(r.get("flu_rt") or r.get("chg") or 0))
+            thema_cd = str(r.get("thema_grp_cd") or r.get("code") or "").strip()
+            stocks = []
+            if thema_cd:
+                try:
+                    d_headers = {
+                        "authorization": f"Bearer {token}",
+                        "api-id": "ka90002",
+                        "cont-yn": "N",
+                        "next-key": "",
+                    }
+                    d_res = http_post_json(
+                        "https://api.kiwoom.com/api/dostk/thme",
+                        {"thema_grp_cd": thema_cd},
+                        headers=d_headers,
+                    )
+                    s_rows = d_res.get("thema_comp_stk") or d_res.get("output") or d_res.get("list") or []
+                    for sr in s_rows:
+                        code = re.sub(r"[^0-9]", "", str(sr.get("stk_cd") or sr.get("code") or ""))[:6]
+                        s_name = str(sr.get("stk_nm") or sr.get("name") or "").strip()
+                        if len(code) != 6 or not s_name:
+                            continue
+                        cur = int(parse_num(sr.get("cur_prc") or sr.get("close") or 0))
+                        diff = int(parse_num(sr.get("pred_pre") or sr.get("diff") or 0))
+                        chg = float(parse_num(sr.get("flu_rt") or sr.get("chg") or 0))
+                        bid = int(parse_num(sr.get("buy_fpr_bid") or sr.get("bid") or 0))
+                        ask = int(parse_num(sr.get("sel_fpr_bid") or sr.get("ask") or 0))
+                        vol = int(parse_num(sr.get("trde_qty") or sr.get("vol") or 0))
+                        amt = int(parse_num(sr.get("trde_amt") or sr.get("amt") or 0))
+                        prev_vol = int(parse_num(sr.get("prev_trde_qty") or sr.get("prev_vol") or 0))
+                        if chg < 0 and diff > 0:
+                            diff = -diff
+                        stocks.append([s_name, cur, diff, chg, bid, ask, vol, amt, prev_vol, code])
+                except Exception as e:
+                    print(f"[WARN] Kiwoom theme stocks skip ({t_name}): {e}")
+            themes[t_name] = {"chg": t_chg, "stocks": stocks}
+
+        if themes:
+            print(f"[INFO] Kiwoom themes loaded: {len(themes)}")
+            return themes
+    except Exception as e:
+        print(f"[WARN] Kiwoom theme fetch skip (fallback to Naver): {e}")
+    return {}
+
+
 def build_themes():
-    themes = {}
+    token = fetch_kiwoom_token()
+    themes = fetch_kiwoom_themes_and_stocks(token)
+    if themes:
+        return {"updated_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"), "themes": themes}
+
     try:
         html = http_get("https://finance.naver.com/sise/theme.naver", encoding="euc-kr")
         trs = re.findall(r"<tr[^>]*>(.*?)</tr>", html, flags=re.S)
@@ -249,17 +373,17 @@ def build_themes():
                     code, s_name = m_code.group(1), m_code.group(2).strip()
                     nums = re.findall(r'<td class="number[^"]*"[^>]*>(.*?)</td>', str_row, flags=re.S)
                     clean_nums = [re.sub(r"<[^>]+>", "", n).strip() for n in nums]
-                    if len(clean_nums) >= 8:
-                        cur = int(parse_num(clean_nums[0]))
-                        diff = int(parse_num(clean_nums[1]))
-                        chg = float(parse_num(clean_nums[2]))
+                    if len(clean_nums) >= 3:
+                        cur = int(parse_num(clean_nums[0])) if len(clean_nums) > 0 else 0
+                        diff = int(parse_num(clean_nums[1])) if len(clean_nums) > 1 else 0
+                        chg = float(parse_num(clean_nums[2])) if len(clean_nums) > 2 else 0.0
                         if chg < 0 and diff > 0:
                             diff = -diff
-                        bid = int(parse_num(clean_nums[3]))
-                        ask = int(parse_num(clean_nums[4]))
-                        vol = int(parse_num(clean_nums[5]))
-                        amt = int(parse_num(clean_nums[6]))
-                        prev_vol = int(parse_num(clean_nums[7]))
+                        bid = int(parse_num(clean_nums[3])) if len(clean_nums) > 3 else 0
+                        ask = int(parse_num(clean_nums[4])) if len(clean_nums) > 4 else 0
+                        vol = int(parse_num(clean_nums[5])) if len(clean_nums) > 5 else 0
+                        amt = int(parse_num(clean_nums[6])) if len(clean_nums) > 6 else 0
+                        prev_vol = int(parse_num(clean_nums[7])) if len(clean_nums) > 7 else 0
                         stocks.append([s_name, cur, diff, chg, bid, ask, vol, amt, prev_vol, code])
                 time.sleep(0.12)
             except Exception as e:
