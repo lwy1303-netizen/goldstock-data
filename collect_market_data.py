@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-GoldStockInfo 자동 데이터 수집 및 장전예측 / 지금뜨는종목 / 종목복기 파이프라인 (v16)
+GoldStockInfo 자동 데이터 수집 및 장전예측 / 지금뜨는종목 / 종목복기 파이프라인 (v17)
+- 주요 지수 10개 + 강세 테마 + 테마별 전체 구성종목 시세
+- 실시간 뉴스(stock.naver.com FLASHNEWS/RANKNEWS) 수집 + 실제 테마/종목 매칭 기반 '테마' 분류 (속보 혼입 방지)
+- 최근 20거래일(한 달) 일봉 기반 종목별 변동성/고저 위치/거래량 분석 및 차등 목표·손절 산출
+- 장 운영 시간(평일 08:00~15:30) 외(장종료 후·장전·휴장일)에는 '지금뜨는종목' 자동 비움 & 대기 상태 전환
+- 키움 API(폴백: 네이버 일봉) 실제 거래일 검증으로 휴장일 복기 차단 및 AI 구조화 브리핑 생성
 """
 
 import os
@@ -37,11 +42,15 @@ NEGATIVE_NOISE_KW = [
     "ETF", "자금 이탈", "순유출", "소송", "리콜"
 ]
 
-THEME_NEWS_KW = [
-    "특징주", "관련주", "수혜주", "대장주", "테마", "상한가", "급등", "강세", "상승세",
-    "수주", "공급계약", "계약", "체결", "임상", "승인", "허가", "흑자전환", "사상최대",
-    "호실적", "어닝서프라이즈", "인수", "합병", "지분투자", "상용화", "MOU", "국책과제",
-    "신고가", "자사주", "장내매수", "무상증자", "부각", "반도체", "로봇", "AI", "바이오"
+# 실제 테마/종목 매칭용 키워드 (일반 증시 시황/공모주/단순 'AI'·'강세' 과다 매칭 배제)
+THEME_FOCUS_KW = [
+    "특징주", "관련주", "수혜주", "대장주", "테마주", "상한가", "급등주",
+    "공급계약", "단독 수주", "임상", "품목허가", "흑자전환", "무상증자", "지분투자"
+]
+
+NON_THEME_NOISE_PATTERNS = [
+    "공모주", "청약", "IPO", "뉴욕증시", "美기술주", "사이버캡", "로보택시",
+    "증시포차", "마감체크", "개장체크", "장중체크", "순환매", "대응전략"
 ]
 
 
@@ -370,7 +379,19 @@ def fetch_themes_and_stocks():
     return themes
 
 
-def _append_news_articles(articles, news_list, seen, stock_to_info, now_kst):
+def _extract_theme_tokens(t_name: str):
+    """테마명에서 핵심 키워드 추출 (예: '항공/저가 항공사(LCC)' -> ['항공', '저가 항공사', 'LCC'])"""
+    cleaned = re.sub(r"\([^)]*\)", " ", t_name)
+    parts = [p.strip() for p in re.split(r"[/·,]+", cleaned) if len(p.strip()) >= 2]
+    paren_parts = re.findall(r"\(([^)]+)\)", t_name)
+    for pp in paren_parts:
+        for sub in re.split(r"[/·,\s]+", pp):
+            if len(sub.strip()) >= 2:
+                parts.append(sub.strip())
+    return list(dict.fromkeys(parts))
+
+
+def _append_news_articles(articles, news_list, seen, stock_to_info, theme_tokens_list, now_kst):
     added = 0
     for art in articles:
         if not isinstance(art, dict):
@@ -400,18 +421,30 @@ def _append_news_articles(articles, news_list, seen, stock_to_info, now_kst):
             tm = now_kst.strftime("%H:%M")
 
         full_txt = f"{title} {summary}"
+        is_noise = any(pat in full_txt for pat in NON_THEME_NOISE_PATTERNS)
+
         matched_picks = []
         matched_theme = ""
-        for sname, sinfo in stock_to_info.items():
-            if sname in title or (len(sname) >= 3 and sname in summary):
-                matched_picks.append({"name": sname, "code": sinfo["code"]})
-                if not matched_theme:
-                    matched_theme = sinfo["theme"]
-                if len(matched_picks) >= 3:
-                    break
 
-        has_theme_kw = any(kw in full_txt for kw in THEME_NEWS_KW)
-        is_theme_news = bool(matched_picks) or has_theme_kw
+        if not is_noise:
+            # 1) 실제 상장 종목명 매칭 (제목 우선, 3글자 이상 종목명은 본문도 허용)
+            for sname, sinfo in stock_to_info.items():
+                if sname in title or (len(sname) >= 3 and sname in summary):
+                    matched_picks.append({"name": sname, "code": sinfo["code"]})
+                    if not matched_theme:
+                        matched_theme = sinfo["theme"]
+                    if len(matched_picks) >= 3:
+                        break
+
+            # 2) 강세 테마명 토큰 매칭
+            if not matched_theme:
+                for t_name, tokens in theme_tokens_list:
+                    if any(tok in full_txt for tok in tokens):
+                        matched_theme = t_name
+                        break
+
+        has_focus_kw = (not is_noise) and any(kw in full_txt for kw in THEME_FOCUS_KW)
+        is_theme_news = bool(matched_picks) or bool(matched_theme) or has_focus_kw
         ui_cat = "테마" if is_theme_news else "속보"
 
         news_list.append({
@@ -438,8 +471,13 @@ def fetch_news(last_trade_date: str = None, themes: list = None):
     now_kst = datetime.now(KST)
 
     stock_to_info = {}
+    theme_tokens_list = []
     for th in (themes or []):
         t_name = th.get("name", "")
+        if t_name:
+            toks = _extract_theme_tokens(t_name)
+            if toks:
+                theme_tokens_list.append((t_name, toks))
         for st in th.get("stocks", []):
             sname = st.get("name", "")
             scode = st.get("code", "")
@@ -480,7 +518,9 @@ def fetch_news(last_trade_date: str = None, themes: list = None):
                     log(f"[NEWS-DBG] {api_cat}(date={d_ymd or 'latest'}) HTTP 200 -> 0건")
                     continue
 
-                added = _append_news_articles(articles, news_list, seen, stock_to_info, now_kst)
+                added = _append_news_articles(
+                    articles, news_list, seen, stock_to_info, theme_tokens_list, now_kst
+                )
                 if added > 0:
                     log(f"[NEWS-DBG] {api_cat}(date={d_ymd or 'latest'}) -> {added}건 수집 (누적 {len(news_list)}건)")
             except Exception as e:
@@ -489,7 +529,6 @@ def fetch_news(last_trade_date: str = None, themes: list = None):
         if len(news_list) >= 36:
             break
 
-    # 2차 폴백: 해외 IP 차단 등으로 0건이면 모바일 증권 API 재시도
     if not news_list:
         for m_cat in ("flash", "main"):
             m_url = f"https://m.stock.naver.com/api/news/list?category={m_cat}&page=1&pageSize=30"
@@ -498,7 +537,9 @@ def fetch_news(last_trade_date: str = None, themes: list = None):
                 if resp.status_code == 200:
                     m_data = resp.json()
                     arts = m_data.get("articles") or m_data.get("items") or (m_data if isinstance(m_data, list) else [])
-                    added = _append_news_articles(arts, news_list, seen, stock_to_info, now_kst)
+                    added = _append_news_articles(
+                        arts, news_list, seen, stock_to_info, theme_tokens_list, now_kst
+                    )
                     log(f"[NEWS-DBG] 모바일폴백({m_cat}) -> {added}건 수집")
                 else:
                     log(f"[NEWS-DBG] 모바일폴백({m_cat}) HTTP {resp.status_code}")
