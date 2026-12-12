@@ -118,29 +118,25 @@ def fmt_card(label, val, chg, pct, is_comma_int=False):
     }
 
 
-def load_existing_indices_map():
-    path = "data/indices.json"
+def load_json_safe(path, default_val):
     if not os.path.exists(path):
-        return {}
+        return default_val
     try:
         with open(path, "r", encoding="utf-8") as f:
-            js = json.load(f)
-        return {item.get("name"): item for item in (js.get("indices") or []) if item.get("name")}
+            return json.load(f)
     except Exception:
-        return {}
+        return default_val
+
+
+def load_existing_indices_map():
+    js = load_json_safe("data/indices.json", {})
+    return {item.get("name"): item for item in (js.get("indices") or []) if item.get("name")}
 
 
 def load_existing_themes_map():
-    path = "data/themes.json"
-    if not os.path.exists(path):
-        return {}
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            js = json.load(f)
-        th = js.get("themes") if isinstance(js, dict) else None
-        return th if isinstance(th, dict) else {}
-    except Exception:
-        return {}
+    js = load_json_safe("data/themes.json", {})
+    th = js.get("themes") if isinstance(js, dict) else None
+    return th if isinstance(th, dict) else {}
 
 
 def extract_quote_fields_recursive(obj, depth=0):
@@ -840,7 +836,7 @@ def build_themes():
 
 
 def fetch_daily_candles_analysis(code):
-    """종목의 최근 일봉(20거래일)을 조회해 장대양봉+거래대금, 5/20일선 이격, 고점 대비 눌림폭 산출"""
+    """최근 10거래일 일봉 조회: 5일선 이격, 단기 고점 대비 눌림폭, 당일/직전 시가·고가·저가·종가 반환"""
     url = f"https://m.stock.naver.com/api/chart/domestic/item/{code}/day?startDateTime=202601010000&endDateTime=202712310000"
     st, txt, err = http_get_debug(
         url,
@@ -851,43 +847,47 @@ def fetch_daily_candles_analysis(code):
     try:
         js = json.loads(txt)
         rows = js if isinstance(js, list) else (js.get("priceInfos") or js.get("datas") or [])
-        if not isinstance(rows, list) or len(rows) < 10:
+        if not isinstance(rows, list) or len(rows) < 6:
             return None
-        recent = rows[-20:]
+        recent = rows[-10:]
         closes = [float(parse_num(r.get("closePrice") or r.get("close") or 0)) for r in recent]
         opens = [float(parse_num(r.get("openPrice") or r.get("open") or 0)) for r in recent]
         highs = [float(parse_num(r.get("highPrice") or r.get("high") or 0)) for r in recent]
+        lows = [float(parse_num(r.get("lowPrice") or r.get("low") or 0)) for r in recent]
         vols = [float(parse_num(r.get("accumulatedTradingVolume") or r.get("volume") or 0)) for r in recent]
-        closes = [c for c in closes if c > 0]
-        if len(closes) < 10:
+        closes_valid = [c for c in closes if c > 0]
+        if len(closes_valid) < 5:
             return None
 
-        cur_close = closes[-1]
-        ma5 = sum(closes[-5:]) / 5.0
-        ma20 = sum(closes) / float(len(closes))
-        high20 = max(highs) if highs else max(closes)
+        cur_close = closes_valid[-1]
+        ma5 = sum(closes_valid[-5:]) / 5.0
+        high10 = max(highs) if highs else max(closes_valid)
         diff_ma5 = (cur_close - ma5) / ma5 * 100.0 if ma5 > 0 else 0.0
-        diff_ma20 = (cur_close - ma20) / ma20 * 100.0 if ma20 > 0 else 0.0
-        pullback_pct = (cur_close - high20) / high20 * 100.0 if high20 > 0 else 0.0
+        pullback_pct = (cur_close - high10) / high10 * 100.0 if high10 > 0 else 0.0
 
         has_surge_candle = False
         anchor_open = opens[-1] if opens else cur_close
-        for i in range(max(1, len(closes) - 6), len(closes)):
-            prev_c = closes[i - 1]
-            day_c = closes[i]
+        for i in range(max(1, len(closes_valid) - 4), len(closes_valid)):
+            prev_c = closes_valid[i - 1]
+            day_c = closes_valid[i]
             day_o = opens[i] if i < len(opens) else prev_c
             day_v = vols[i] if i < len(vols) else 0
             day_amt_eok = (day_c * day_v) / 100000000.0
             day_ret = (day_c - prev_c) / prev_c * 100.0 if prev_c > 0 else 0.0
-            if day_ret >= 6.0 and day_c > day_o and day_amt_eok >= 150.0:
+            if day_ret >= 6.0 and day_c > day_o and day_amt_eok >= 200.0:
                 has_surge_candle = True
                 anchor_open = day_o
 
+        latest_row = recent[-1]
+        latest_date = str(latest_row.get("localDate") or latest_row.get("date") or "")[:8]
         return {
+            "latest_date": latest_date,
+            "open": opens[-1] if opens else cur_close,
+            "high": highs[-1] if highs else cur_close,
+            "low": lows[-1] if lows else cur_close,
+            "close": cur_close,
             "ma5": ma5,
-            "ma20": ma20,
             "diff_ma5": diff_ma5,
-            "diff_ma20": diff_ma20,
             "pullback_pct": pullback_pct,
             "has_surge_candle": has_surge_candle,
             "anchor_open": anchor_open,
@@ -897,15 +897,11 @@ def fetch_daily_candles_analysis(code):
 
 
 def find_verified_catalyst_news(code, name, news_items):
-    """종목명 직접 언급 + 실질 호재 키워드 + 노이즈/악재 배제를 모두 통과한 기사만 반환"""
     verified = []
     for n in (news_items or []):
         title = clean_html_text(n.get("title") or "")
         summary = clean_html_text(n.get("summary") or "")
-        if not title:
-            continue
-        # 제목에 종목명이 직접 언급되어야 인정 (테마명만으로 엉뚱한 기사 매칭 방지)
-        if name not in title:
+        if not title or name not in title:
             continue
         blob = f"{title} {summary}"
         if any(bad in blob for bad in NEGATIVE_OR_NOISE_KEYWORDS):
@@ -917,7 +913,6 @@ def find_verified_catalyst_news(code, name, news_items):
 
 
 def analyze_market_regime(indices_list):
-    """KOSPI·KOSDAQ·VIX 기반 시장 역풍(신중·보수 대응) 여부 판정"""
     is_headwind = False
     reasons = []
     for idx in (indices_list or []):
@@ -934,7 +929,7 @@ def analyze_market_regime(indices_list):
 
 
 def build_picks(themes_map, news_items, indices_list=None):
-    """강세 테마 대장주 + 거래대금 + 정밀 눌림목 차트 위치 + 검증된 호재 뉴스 + 시장 역풍 가드 적용"""
+    """장전(넥스트장)~오후 1시 데이트레이딩 & 당일 전량 청산(오버나잇 금지) 기준 추천종목 산출"""
     is_headwind, market_reasons = analyze_market_regime(indices_list)
 
     sorted_themes = sorted(
@@ -965,7 +960,8 @@ def build_picks(themes_map, news_items, indices_list=None):
             code = str(s[9] or "").strip()
             if not name or len(code) != 6 or code in seen_codes or cur <= 0:
                 continue
-            if amt_eok < 50.0:
+            # 데이트레이딩 호가 유동성 확보 위해 최소 거래대금 100억 이상만 선별
+            if amt_eok < 100.0:
                 continue
             seen_codes.add(code)
 
@@ -976,98 +972,100 @@ def build_picks(themes_map, news_items, indices_list=None):
             has_news = len(verified_news) > 0
 
             ma5_diff = candle["diff_ma5"] if candle else 0.0
-            ma20_diff = candle["diff_ma20"] if candle else 0.0
-            pullback = candle["pullback_pct"] if candle else -3.5
-            has_surge = candle["has_surge_candle"] if candle else (chg >= 6.0 and amt_eok >= 200.0)
-            anchor_open = int(candle["anchor_open"]) if (candle and candle.get("anchor_open")) else int(cur * 0.94)
+            pullback = candle["pullback_pct"] if candle else -3.0
+            has_surge = candle["has_surge_candle"] if candle else (chg >= 6.0 and amt_eok >= 300.0)
 
-            # 차트 위치 3분류: 건강한 눌림목 vs 단기 과열 vs 이평선 하회(추세 약화)
-            is_overheated = (chg >= 15.0) or (ma5_diff >= 8.0) or (ma20_diff >= 20.0)
-            is_broken_trend = (ma5_diff < -2.5 and ma20_diff < -2.0) or (pullback < -16.0)
-            is_healthy_pullback = (
+            # 데이트레이딩 관점 차트 위치: 단기 과열 vs 5일선 하회 약세 vs 오전 눌림목 반등 구간
+            is_overheated = (chg >= 15.0) or (ma5_diff >= 8.5)
+            is_weak_below_ma5 = (ma5_diff < -2.2) or (pullback < -14.0)
+            is_day_pullback = (
                 not is_overheated
-                and not is_broken_trend
-                and (-14.0 <= pullback <= -1.0)
-                and (-2.5 <= ma5_diff <= 4.5)
-                and (-1.5 <= ma20_diff <= 15.0)
+                and not is_weak_below_ma5
+                and (-11.0 <= pullback <= -1.0)
+                and (-2.0 <= ma5_diff <= 5.0)
             )
 
             score = 0
             if rank_idx == 0:
                 score += 2
-            if amt_eok >= 500.0:
+            if amt_eok >= 800.0:
+                score += 3
+            elif amt_eok >= 300.0:
                 score += 2
             elif amt_eok >= 150.0:
                 score += 1
             if has_surge:
                 score += 2
-            if is_healthy_pullback:
+            if is_day_pullback:
                 score += 3
             if has_news:
                 score += 2
             if is_overheated:
-                score -= 4
-            if is_broken_trend:
+                score -= 5
+            if is_weak_below_ma5:
                 score -= 3
             if is_headwind:
                 score -= 1
 
             if is_overheated:
                 grade_code = "D"
-                grade_label = "D등급 · 단기 과열 추격주의"
-            elif is_broken_trend:
+                grade_label = "D등급 · 단기 과열(추격금지)"
+            elif is_weak_below_ma5:
                 grade_code = "C"
-                grade_label = "C등급 · 이평선 하회(지지확인)"
-            elif score >= 6 and is_healthy_pullback:
+                grade_label = "C등급 · 5일선 하회(오전반등확인)"
+            elif score >= 6 and is_day_pullback:
                 grade_code = "A"
-                grade_label = "A등급 · 우선매수 적합"
+                grade_label = "A등급 · 오전 공략 적합"
             elif score >= 4:
                 grade_code = "B"
-                grade_label = "B등급 · 눌림목 관찰"
+                grade_label = "B등급 · 장초반 눌림 관찰"
             else:
                 grade_code = "C"
-                grade_label = "C등급 · 수급 확인 필요"
+                grade_label = "C등급 · 수급 탄력 확인"
 
             strengths = []
             if rank_idx == 0:
                 strengths.append(f"{t_name} 대장주")
             else:
                 strengths.append(f"{t_name} 핵심 관련주")
-            if amt_eok >= 300.0:
-                strengths.append(f"거래대금 {amt_eok:,.0f}억 수급 유입")
-            if is_healthy_pullback:
-                strengths.append(f"5일선({ma5_diff:+.1f}%)·20일선({ma20_diff:+.1f}%) 건전한 눌림 구간")
+            strengths.append(f"거래대금 {amt_eok:,.0f}억 유동성")
+            if is_day_pullback:
+                strengths.append(f"5일선({ma5_diff:+.1f}%)·단기고점({pullback:.1f}%) 오전 반등 유리 구간")
             elif is_overheated:
-                strengths.append(f"단기 급등 이격 확대(20일선 {ma20_diff:+.1f}%)")
-            elif is_broken_trend:
-                strengths.append(f"단기 이평선 하회 조정(고점대비 {pullback:.1f}%)")
+                strengths.append(f"5일선 대비 {ma5_diff:+.1f}% 단기 이격 과열")
+            elif is_weak_below_ma5:
+                strengths.append(f"5일선({ma5_diff:+.1f}%) 하회 상태(장초반 회복 여부 체크)")
 
             if has_news:
-                strengths.append(f"직접 호재({verified_news[0][:28]}...)")
+                strengths.append(f"직접 호재({verified_news[0][:26]}...)")
             else:
-                strengths.append("직접 호재 공시 없음(수급·차트 중심)")
+                strengths.append("직접 호재 공시 없음(수급·거래대금 중심)")
 
             cautions = []
             if is_overheated:
-                cautions.append("단기 이격 과열(갭상승·윗꼬리 추격 금지, 5일선 안착 대기)")
-            if is_broken_trend:
-                cautions.append("5일·20일선 하회 상태(20일선 회복 확인 전 성급한 진입 자제)")
-            if amt_eok < 150.0:
-                cautions.append("거래대금 150억 미만(변동성 유의)")
-            if is_headwind:
-                cautions.append("지수·VIX 역풍 구간(평소 대비 비중 50% 축소·보수 분할 대응)")
+                cautions.append("넥스트장·장초반 갭상승 추격 금지(관망 권장)")
             else:
-                cautions.append("기준봉 시가 이탈 시 기계적 손절 대응")
+                cautions.append("13:00 이후 신규 진입 금지 · 당일 종가 전 전량 청산")
+            if is_headwind:
+                cautions.append("지수·VIX 역풍 구간(비중 50% 축소·짧은 손절 준수)")
 
-            # 역풍 구간에서는 분할 매수 폭을 보수적으로 낮춰 제시
-            buy1_ratio = 0.975 if is_headwind else 0.985
-            buy2_ratio = 0.945 if is_headwind else 0.960
-            buy1 = int(round(cur * buy1_ratio))
-            buy2 = int(round(candle["ma20"])) if (candle and 0 < candle["ma20"] < buy1) else int(round(cur * buy2_ratio))
-            target = int(round(cur * (1.10 if is_headwind else 1.12)))
-            stop = max(anchor_open, int(round(cur * 0.945)))
-            if stop >= buy2:
-                stop = int(round(buy2 * 0.97))
+            # 데이트레이딩 전용 타이트 시나리오 (오전 눌림 진입 -> +4.5~6% 익절 / -2.5~3% 손절)
+            if is_overheated:
+                buy_zone_str = "매수 보류 (과열 관망)"
+                target_str = "5일선 안착 확인 후 재산출"
+                stop_str = "추격 진입 금지"
+                buy1_num = 0
+                buy2_num = 0
+                target_num = 0
+                stop_num = 0
+            else:
+                buy1_num = int(round(cur * (0.985 if is_headwind else 0.990)))
+                buy2_num = int(round(cur * (0.970 if is_headwind else 0.975)))
+                target_num = int(round(cur * (1.045 if is_headwind else 1.060)))
+                stop_num = int(round(cur * (0.972 if is_headwind else 0.968)))
+                buy_zone_str = f"{buy1_num:,}~{buy2_num:,}원"
+                target_str = f"{target_num:,}원 ({'+4.5%' if is_headwind else '+6.0%'})"
+                stop_str = f"{stop_num:,}원 ({'-2.8%' if is_headwind else '-3.2%'})"
 
             candidates.append({
                 "score": score,
@@ -1076,23 +1074,26 @@ def build_picks(themes_map, news_items, indices_list=None):
                 "theme": t_name,
                 "grade": grade_label,
                 "gradeCode": grade_code,
-                "isPullback": is_healthy_pullback,
+                "isPullback": is_day_pullback,
                 "hasNews": has_news,
                 "price": cur,
                 "chg": chg,
                 "tradeAmtText": f"{amt_eok:,.0f}억",
                 "highPullback": f"고점대비 {pullback:.1f}%",
-                "maStatus": f"5일선 {ma5_diff:+.1f}% · 20일선 {ma20_diff:+.1f}%",
+                "maStatus": f"5일선 {ma5_diff:+.1f}% · 당일청산기준",
                 "strength": " / ".join(strengths),
                 "caution": " / ".join(cautions),
-                "buyZone": f"{buy1:,}~{buy2:,}원",
-                "targetPrice": f"{target:,}원 ({'+10%' if is_headwind else '+12%'})",
-                "stopLoss": f"{stop:,}원 이탈시",
+                "buyZone": buy_zone_str,
+                "targetPrice": target_str,
+                "stopLoss": stop_str,
+                "buy1Price": buy1_num,
+                "buy2Price": buy2_num,
+                "targetNum": target_num,
+                "stopNum": stop_num,
             })
 
     candidates.sort(key=lambda x: (x["score"], parse_num(x["tradeAmtText"])), reverse=True)
-    # 지수·VIX 역풍 구간에는 종목 수를 6개로 압축하여 보수적 선별
-    max_picks = 6 if is_headwind else 10
+    max_picks = 6 if is_headwind else 8
     top_picks = candidates[:max_picks]
     for item in top_picks:
         item.pop("score", None)
@@ -1100,9 +1101,145 @@ def build_picks(themes_map, news_items, indices_list=None):
     dbg(f"[PICKS-DBG] 오늘의 추천종목 산출 완료 -> {len(top_picks)}종목 (역풍가드={'ON' if is_headwind else 'OFF'})")
     return {
         "updated_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"),
+        "trade_style": "장전(넥스트장)~13:00 집중 · 당일 전량 청산(오버나잇 금지)",
         "market_regime": "headwind" if is_headwind else "normal",
         "market_reasons": market_reasons,
         "picks": top_picks,
+    }
+
+
+def update_history_and_build_review(picks_payload):
+    """추천종목 히스토리 저장 및 장 마감 후 실제 주가 흐름과 대조한 종목복기(review.json) 생성"""
+    now_kst = datetime.now(KST)
+    today_str = now_kst.strftime("%Y-%m-%d")
+    history_path = "data/picks_history.json"
+    history = load_json_safe(history_path, {})
+    if not isinstance(history, dict):
+        history = {}
+
+    current_picks = picks_payload.get("picks") or []
+    # 오늘 날짜 스냅샷이 아직 없거나 오전 장중(13시 이전)이라면 예측 기준 스냅샷을 갱신/보존
+    if today_str not in history or now_kst.hour < 13:
+        history[today_str] = {
+            "recorded_at": picks_payload.get("updated_at") or now_kst.strftime("%Y-%m-%d %H:%M:%S"),
+            "market_regime": picks_payload.get("market_regime", "normal"),
+            "market_reasons": picks_payload.get("market_reasons", []),
+            "picks": current_picks,
+        }
+        # 최근 14거래일 분량만 유지
+        sorted_dates_keep = sorted(history.keys(), reverse=True)[:14]
+        history = {d: history[d] for d in sorted_dates_keep}
+        with open(history_path, "w", encoding="utf-8") as f:
+            json.dump(history, f, ensure_ascii=False, indent=2)
+
+    review_dates = []
+    for dt_str in sorted(history.keys(), reverse=True)[:7]:
+        snap = history.get(dt_str) or {}
+        snap_picks = snap.get("picks") or []
+        reviewed_items = []
+        win_cnt = 0
+        loss_cnt = 0
+        avoid_cnt = 0
+        flat_cnt = 0
+
+        for p in snap_picks:
+            code = str(p.get("code") or "").strip()
+            name = str(p.get("name") or "").strip()
+            base_price = int(p.get("price") or 0)
+            grade_code = str(p.get("gradeCode") or "B").upper()
+            buy1 = int(p.get("buy1Price") or 0)
+            target_p = int(p.get("targetNum") or 0)
+            stop_p = int(p.get("stopNum") or 0)
+
+            candle = fetch_daily_candles_analysis(code) if code else None
+            time.sleep(0.05)
+
+            actual_open = int(candle["open"]) if candle else base_price
+            actual_high = int(candle["high"]) if candle else base_price
+            actual_low = int(candle["low"]) if candle else base_price
+            actual_close = int(candle["close"]) if candle else base_price
+            close_chg_pct = ((actual_close - base_price) / base_price * 100.0) if base_price > 0 else 0.0
+            high_chg_pct = ((actual_high - base_price) / base_price * 100.0) if base_price > 0 else 0.0
+
+            if grade_code == "D":
+                if close_chg_pct < 0:
+                    outcome = "관망적중 (고점조정 회피)"
+                    outcome_code = "avoid_ok"
+                    comment = f"과열 경고 후 종가 {close_chg_pct:+.2f}% 하락 마감 — 추격 금지 원칙 적중"
+                else:
+                    outcome = "과열관망 (변동성주의)"
+                    outcome_code = "avoid_ok"
+                    comment = f"고점 이격 부담 속 장중 변동성 확대(고점 {high_chg_pct:+.2f}% / 종가 {close_chg_pct:+.2f}%)"
+                avoid_cnt += 1
+            elif target_p > 0 and actual_high >= target_p:
+                outcome = "목표달성 (익절성공)"
+                outcome_code = "win"
+                comment = f"장중 고가 {actual_high:,}원({high_chg_pct:+.2f}%) 도달로 1차 목표가({target_p:,}원) 달성"
+                win_cnt += 1
+            elif stop_p > 0 and actual_low <= stop_p and actual_close < base_price:
+                outcome = "손절이탈 (리스크관리)"
+                outcome_code = "loss"
+                comment = f"장중 저가 {actual_low:,}원으로 손절선({stop_p:,}원) 이탈 — 짧은 손절 준수 필요"
+                loss_cnt += 1
+            else:
+                outcome = "당일청산 (보합·소폭변동)"
+                outcome_code = "flat"
+                comment = f"목표·손절 미도달, 13:00 데이 청산 기준 종가 {actual_close:,}원({close_chg_pct:+.2f}%) 마감"
+                flat_cnt += 1
+
+            reviewed_items.append({
+                "name": name,
+                "code": code,
+                "theme": p.get("theme") or "",
+                "grade": p.get("grade") or "",
+                "gradeCode": grade_code,
+                "basePrice": base_price,
+                "buyZone": p.get("buyZone") or "-",
+                "targetPrice": p.get("targetPrice") or "-",
+                "stopLoss": p.get("stopLoss") or "-",
+                "actualOpen": actual_open,
+                "actualHigh": actual_high,
+                "actualLow": actual_low,
+                "actualClose": actual_close,
+                "closeChgPct": round(close_chg_pct, 2),
+                "highChgPct": round(high_chg_pct, 2),
+                "outcome": outcome,
+                "outcomeCode": outcome_code,
+                "comment": comment,
+            })
+
+        total_actionable = win_cnt + loss_cnt + flat_cnt
+        win_rate = round((win_cnt / total_actionable * 100.0), 1) if total_actionable > 0 else 0.0
+
+        improvements = []
+        if snap.get("market_regime") == "headwind":
+            improvements.append("지수·VIX 역풍장에서는 장초반 10시 이전 첫 반등 파동에서만 짧게 익절하고 13시 전 전량 현금화하는 전략이 유효합니다.")
+        if loss_cnt > win_cnt:
+            improvements.append("손절선 이탈 종목 비중이 높아 진입 시 1차 매수 호가를 현재가 대비 -1.5%~-2% 더 아래 눌림목으로 보수화할 필요가 있습니다.")
+        else:
+            improvements.append("거래대금 상위 대장주 중심 선별이 유효했으며, 5일선 이격 과열(D등급) 추격 배제 원칙을 지속 유지하세요.")
+        if avoid_cnt > 0:
+            improvements.append(f"단기 과열(D등급) {avoid_cnt}종목은 매수 보류 처리하여 고점 물림 리스크를 사전 차단했습니다.")
+
+        review_dates.append({
+            "date": dt_str,
+            "recorded_at": snap.get("recorded_at") or dt_str,
+            "summary": {
+                "total": len(reviewed_items),
+                "win": win_cnt,
+                "loss": loss_cnt,
+                "flat": flat_cnt,
+                "avoid": avoid_cnt,
+                "winRate": win_rate,
+            },
+            "briefing": " ".join(improvements),
+            "items": reviewed_items,
+        })
+
+    dbg(f"[REVIEW-DBG] 종목복기 데이터 생성 완료 -> {len(review_dates)}일치")
+    return {
+        "updated_at": now_kst.strftime("%Y-%m-%d %H:%M:%S"),
+        "reviews": review_dates,
     }
 
 
@@ -1124,4 +1261,7 @@ if __name__ == "__main__":
     )
     with open("data/picks.json", "w", encoding="utf-8") as f:
         json.dump(picks_payload, f, ensure_ascii=False, indent=2)
+    review_payload = update_history_and_build_review(picks_payload)
+    with open("data/review.json", "w", encoding="utf-8") as f:
+        json.dump(review_payload, f, ensure_ascii=False, indent=2)
     dbg("=== Done generating data/*.json ===")
