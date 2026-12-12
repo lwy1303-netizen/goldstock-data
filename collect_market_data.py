@@ -143,6 +143,54 @@ def load_existing_themes_map():
         return {}
 
 
+def extract_quote_fields_recursive(obj, depth=0):
+    if depth > 4 or obj is None:
+        return None
+    if isinstance(obj, list):
+        for item in obj:
+            found = extract_quote_fields_recursive(item, depth + 1)
+            if found:
+                return found
+        return None
+    if not isinstance(obj, dict):
+        return None
+
+    val_keys = (
+        "closePrice", "nowVal", "calcPrice", "tradePrice", "price",
+        "basePrice", "dealPrice", "salePrice", "indexPrice", "lastPrice",
+    )
+    chg_keys = (
+        "compareToPreviousClosePrice", "changeVal", "fluctuations",
+        "changePrice", "diff", "comparePrice",
+    )
+    pct_keys = (
+        "fluctuationsRatio", "changeRate", "rate", "fluctuationsRate", "changeRatio",
+    )
+
+    raw_val = next((obj.get(k) for k in val_keys if obj.get(k) not in (None, "", 0, "0")), None)
+    if raw_val is not None:
+        val = parse_num(raw_val)
+        if val > 0:
+            raw_chg = next((obj.get(k) for k in chg_keys if obj.get(k) not in (None, "")), 0)
+            raw_pct = next((obj.get(k) for k in pct_keys if obj.get(k) not in (None, "")), 0)
+            chg = parse_num(raw_chg)
+            pct = parse_num(raw_pct)
+            comp = obj.get("compareToPreviousPrice")
+            code = str(comp.get("code", "")) if isinstance(comp, dict) else str(obj.get("risefall") or obj.get("rf") or "")
+            name_hint = str(comp.get("name", "")) if isinstance(comp, dict) else ""
+            if code in ("4", "5") or "하락" in name_hint or "하한" in name_hint:
+                chg = -abs(chg)
+                pct = -abs(pct)
+            return val, chg, pct
+
+    for v in obj.values():
+        if isinstance(v, (dict, list)):
+            found = extract_quote_fields_recursive(v, depth + 1)
+            if found:
+                return found
+    return None
+
+
 def fetch_stock_api_quote(label, url):
     st, txt, err = http_get_debug(
         url,
@@ -152,71 +200,75 @@ def fetch_stock_api_quote(label, url):
         return None
     try:
         js = json.loads(txt)
-        if not isinstance(js, dict):
-            return None
-        raw_val = (
-            js.get("closePrice")
-            or js.get("nowVal")
-            or js.get("calcPrice")
-            or js.get("tradePrice")
-            or js.get("price")
-        )
-        raw_chg = (
-            js.get("compareToPreviousClosePrice")
-            or js.get("changeVal")
-            or js.get("fluctuations")
-            or 0
-        )
-        raw_pct = js.get("fluctuationsRatio") or js.get("changeRate") or 0
-        val = parse_num(raw_val)
-        chg = parse_num(raw_chg)
-        pct = parse_num(raw_pct)
-        code = str((js.get("compareToPreviousPrice") or {}).get("code", ""))
-        if code in ("4", "5"):
-            chg = -abs(chg)
-            pct = -abs(pct)
-        if val > 0:
+        parsed = extract_quote_fields_recursive(js)
+        if parsed:
+            val, chg, pct = parsed
             return fmt_card(label, val, chg, pct)
     except Exception:
         pass
     return None
 
 
-def fetch_investor_supply_cards():
-    cards = []
-    for mkt, title in [("KOSPI", "코스피 투자자 수급 (억)"), ("KOSDAQ", "코스닥 투자자 수급 (억)")]:
-        urls = [
-            f"https://m.stock.naver.com/api/index/{mkt}/trend",
-            f"https://m.stock.naver.com/api/domestic/market/{mkt}/investor",
-            f"https://api.stock.naver.com/index/{mkt}/investor",
-        ]
-        for u in urls:
-            st, txt, err = http_get_debug(
-                u,
-                headers={"Origin": "https://m.stock.naver.com", "Referer": f"https://m.stock.naver.com/domestic/index/{mkt}/total"},
-            )
-            if err or not txt:
-                continue
-            try:
-                js = json.loads(txt)
-                blob = json.dumps(js, ensure_ascii=False)
-                m_f = re.search(r'"(?:foreigner|frg)[^"]*"\s*:\s*"?([+-]?[\d,.]+)"?', blob, flags=re.I)
-                m_o = re.search(r'"(?:organ|org|institution)[^"]*"\s*:\s*"?([+-]?[\d,.]+)"?', blob, flags=re.I)
-                m_i = re.search(r'"(?:individual|ind|person)[^"]*"\s*:\s*"?([+-]?[\d,.]+)"?', blob, flags=re.I)
-                if m_f and m_o and m_i:
-                    cards.append({
-                        "name": title,
-                        "type": "supply",
-                        "rows": [
-                            {"label": "외국인", "val": m_f.group(1)},
-                            {"label": "기관", "val": m_o.group(1)},
-                            {"label": "개인", "val": m_i.group(1)},
-                        ],
-                    })
-                    break
-            except Exception:
-                continue
-    return cards
+def fetch_naver_marketindex_html_fallback():
+    """네이버 금융 시장지표 메인 페이지에서 환율·국제유가·금 시세 보조 추출"""
+    out = {}
+    st, html, err = http_get_debug("https://finance.naver.com/marketindex/", encoding="euc-kr")
+    if err or not html:
+        return out
+
+    patterns = [
+        ("원/달러 환율", r"미국\s*USD.*?<span class=\"value\">([\d,.]+)</span>.*?<span class=\"change\">([\d,.]+)</span>.*?<span class=\"blind\">(상승|하락|보합)</span>"),
+        ("WTI 국제유가", r"WTI.*?<span class=\"value\">([\d,.]+)</span>.*?<span class=\"change\">([\d,.]+)</span>.*?<span class=\"blind\">(상승|하락|보합)</span>"),
+        ("금 시세", r"국제\s*금.*?<span class=\"value\">([\d,.]+)</span>.*?<span class=\"change\">([\d,.]+)</span>.*?<span class=\"blind\">(상승|하락|보합)</span>"),
+    ]
+    for label, pat in patterns:
+        m = re.search(pat, html, flags=re.S | re.I)
+        if not m:
+            continue
+        val = float(parse_num(m.group(1)))
+        chg = float(parse_num(m.group(2)))
+        direction = m.group(3)
+        if val <= 0:
+            continue
+        if direction == "하락":
+            chg = -abs(chg)
+        elif direction == "보합":
+            chg = 0.0
+        base = val - chg
+        pct = (chg / base * 100.0) if base > 0 else 0.0
+        out[label] = fmt_card(label, val, chg, pct)
+    return out
+
+
+def fetch_investor_supply_flow():
+    """코스피 투자자 수급 (외국인/기관/개인 억 단위) 추출"""
+    urls = [
+        "https://m.stock.naver.com/api/index/KOSPI/trend",
+        "https://m.stock.naver.com/api/domestic/market/KOSPI/investor",
+        "https://api.stock.naver.com/index/KOSPI/investor",
+    ]
+    for u in urls:
+        st, txt, err = http_get_debug(
+            u,
+            headers={"Origin": "https://m.stock.naver.com", "Referer": "https://m.stock.naver.com/domestic/index/KOSPI/total"},
+        )
+        if err or not txt:
+            continue
+        try:
+            js = json.loads(txt)
+            blob = json.dumps(js, ensure_ascii=False)
+            m_f = re.search(r'"(?:foreigner|frg)[^"]*"\s*:\s*"?([+-]?[\d,.]+)"?', blob, flags=re.I)
+            m_o = re.search(r'"(?:organ|org|institution)[^"]*"\s*:\s*"?([+-]?[\d,.]+)"?', blob, flags=re.I)
+            m_i = re.search(r'"(?:individual|ind|person)[^"]*"\s*:\s*"?([+-]?[\d,.]+)"?', blob, flags=re.I)
+            if m_f and m_o and m_i:
+                return {
+                    "foreign": m_f.group(1),
+                    "inst": m_o.group(1),
+                    "retail": m_i.group(1),
+                }
+        except Exception:
+            continue
+    return None
 
 
 def build_indices():
@@ -227,6 +279,7 @@ def build_indices():
         ("KOSPI", "https://polling.finance.naver.com/api/realtime?query=SERVICE_INDEX:KOSPI"),
         ("KOSDAQ", "https://polling.finance.naver.com/api/realtime?query=SERVICE_INDEX:KOSDAQ"),
         ("코스피200 선물", "https://polling.finance.naver.com/api/realtime?query=SERVICE_INDEX:KPI200"),
+        ("VKOSPI (변동성)", "https://polling.finance.naver.com/api/realtime?query=SERVICE_INDEX:VKOSPI"),
     ]
     for label, url in dom_targets:
         status, txt, err = http_get_debug(url, encoding="euc-kr")
@@ -241,21 +294,26 @@ def build_indices():
                 if rf in ("4", "5"):
                     cv = -abs(cv)
                     cr = -abs(cr)
-                by_name[label] = fmt_card(label, nv, cv, cr)
+                if nv > 0:
+                    by_name[label] = fmt_card(label, nv, cv, cr)
             except Exception:
                 pass
 
-    for sup in fetch_investor_supply_cards():
-        by_name[sup["name"]] = sup
-
     quote_specs = [
         ("원/달러 환율", [
-            "https://api.stock.naver.com/marketindex/exchange/FX_USDKRW",
             "https://m.stock.naver.com/api/marketindex/exchange/FX_USDKRW",
+            "https://api.stock.naver.com/marketindex/exchange/FX_USDKRW",
+            "https://m.stock.naver.com/front-api/marketIndex/productDetail?category=exchange&reutersCode=FX_USDKRW",
         ]),
         ("WTI 국제유가", [
-            "https://api.stock.naver.com/marketindex/commodities/CMDT_CL",
             "https://m.stock.naver.com/api/marketindex/commodities/CMDT_CL",
+            "https://api.stock.naver.com/marketindex/commodities/CMDT_CL",
+            "https://m.stock.naver.com/front-api/marketIndex/productDetail?category=commodities&reutersCode=CMDT_CL",
+        ]),
+        ("금 시세", [
+            "https://m.stock.naver.com/api/marketindex/commodities/CMDT_GC",
+            "https://api.stock.naver.com/marketindex/commodities/CMDT_GC",
+            "https://m.stock.naver.com/front-api/marketIndex/productDetail?category=commodities&reutersCode=CMDT_GC",
         ]),
         ("나스닥 100 선물", [
             "https://api.stock.naver.com/futures/NQcv1/basic",
@@ -281,6 +339,11 @@ def build_indices():
             "https://m.stock.naver.com/api/index/NAS@SOX/basic",
             "https://api.stock.naver.com/index/.SOX/basic",
             "https://polling.finance.naver.com/api/realtime?query=SERVICE_WORLD_INDEX:NAS@SOX",
+        ]),
+        ("VIX (공포지수)", [
+            "https://m.stock.naver.com/api/index/SPI@VIX/basic",
+            "https://api.stock.naver.com/index/.VIX/basic",
+            "https://polling.finance.naver.com/api/realtime?query=SERVICE_WORLD_INDEX:SPI@VIX",
         ]),
     ]
     for label, urls in quote_specs:
@@ -310,19 +373,27 @@ def build_indices():
         if card:
             by_name[label] = card
 
+    # 환율·유가·금 시세가 API에서 비었으면 네이버 시장지표 HTML 파서로 보완
+    if any(k not in by_name for k in ("원/달러 환율", "WTI 국제유가", "금 시세")):
+        html_cards = fetch_naver_marketindex_html_fallback()
+        for k, v in html_cards.items():
+            if k not in by_name:
+                by_name[k] = v
+
     ordered_names = [
         "KOSPI",
         "KOSDAQ",
         "코스피200 선물",
-        "코스피 투자자 수급 (억)",
-        "코스닥 투자자 수급 (억)",
-        "나스닥 100 선물",
         "원/달러 환율",
+        "나스닥 100 선물",
         "DOW JONES",
         "NASDAQ",
         "S&P 500",
         "필라델피아 반도체",
         "WTI 국제유가",
+        "금 시세",
+        "VKOSPI (변동성)",
+        "VIX (공포지수)",
     ]
     out = []
     for name in ordered_names:
@@ -335,29 +406,90 @@ def build_indices():
         if name not in ordered_names:
             out.append(item)
 
-    dbg(f"[IDX-DBG] 최종 지수 개수: {len(out)} / {len(ordered_names)}")
-    return {"updated_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"), "indices": out}
+    flow_data = fetch_investor_supply_flow()
+    dbg(f"[IDX-DBG] 최종 지수 개수: {len(out)} / {len(ordered_names)} -> {[x['name'] for x in out]}")
+    payload = {
+        "updated_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"),
+        "indices": out,
+    }
+    if flow_data:
+        payload["flow"] = flow_data
+    return payload
 
 
-def build_news():
+THEME_NEWS_KEYWORDS = (
+    "특징주", "테마", "관련주", "수혜주", "대장주", "수주", "공급계약",
+    "상한가", "급등", "강세", "부각", "임상", "허가", "승인", "MOU",
+    "인수", "합병", "지분투자", "흑자전환", "사상최대", "최대실적",
+)
+
+
+def classify_news_category(title, summary, default_cat="속보"):
+    blob = f"{title} {summary}"
+    if default_cat == "테마":
+        return "테마"
+    if any(k in blob for k in THEME_NEWS_KEYWORDS):
+        return "테마"
+    return default_cat
+
+
+def extract_picks_from_row(row, stock_lookup):
+    picks = []
+    seen = set()
+    rel = row.get("relatedStocks") or row.get("items") or row.get("stocks") or []
+    if isinstance(rel, list):
+        for r in rel:
+            if isinstance(r, dict):
+                cd = str(r.get("itemCode") or r.get("stockCode") or r.get("code") or "").strip()
+                nm = clean_html_text(r.get("stockName") or r.get("itemName") or r.get("name") or "")
+                if len(cd) == 6 and cd.isdigit() and nm and cd not in seen:
+                    seen.add(cd)
+                    picks.append({"name": nm, "code": cd})
+    blob = f"{row.get('tit') or row.get('title') or ''} {row.get('subcontent') or row.get('summary') or ''}"
+    for nm, cd in stock_lookup.items():
+        if len(picks) >= 4:
+            break
+        if nm in blob and cd not in seen:
+            seen.add(cd)
+            picks.append({"name": nm, "code": cd})
+    return picks
+
+
+def build_news(themes_map=None):
+    stock_lookup = {}
+    theme_by_stock = {}
+    if isinstance(themes_map, dict):
+        for t_name, t_info in themes_map.items():
+            for s in (t_info.get("stocks") or []):
+                if isinstance(s, list) and len(s) >= 10:
+                    s_nm = str(s[0] or "").strip()
+                    s_cd = str(s[9] or "").strip()
+                    if len(s_nm) >= 2 and len(s_cd) == 6:
+                        stock_lookup[s_nm] = s_cd
+                        theme_by_stock.setdefault(s_nm, t_name)
+
     items = []
+    seen_titles = set()
     endpoints = [
-        ("MOB_API", "https://m.stock.naver.com/api/news/list?category=FLASHNEWS&page=1&pageSize=24", "https://m.stock.naver.com", "https://m.stock.naver.com/"),
-        ("PC_API", "https://stock.naver.com/api/domestic/news/list?category=FLASHNEWS&page=1&pageSize=24", "https://stock.naver.com", "https://stock.naver.com/news/flashnews"),
+        ("THEME_FOCUS", "테마", "https://m.stock.naver.com/api/news/list?category=MAINNEWS&page=1&pageSize=24", "https://m.stock.naver.com", "https://m.stock.naver.com/"),
+        ("MOB_FLASH", "속보", "https://m.stock.naver.com/api/news/list?category=FLASHNEWS&page=1&pageSize=30", "https://m.stock.naver.com", "https://m.stock.naver.com/"),
+        ("PC_FLASH", "속보", "https://stock.naver.com/api/domestic/news/list?category=FLASHNEWS&page=1&pageSize=30", "https://stock.naver.com", "https://stock.naver.com/news/flashnews"),
     ]
-    for tag, api_url, origin, referer in endpoints:
+    for tag, base_cat, api_url, origin, referer in endpoints:
         status, txt, err = http_get_debug(api_url, headers={"Origin": origin, "Referer": referer})
-        if err:
+        if err or not txt:
             continue
         try:
             js = json.loads(txt)
             news_list = js if isinstance(js, list) else (js.get("items") or js.get("newsList") or js.get("result") or [])
             if isinstance(news_list, dict):
                 news_list = news_list.get("items") or news_list.get("newsList") or []
-            for idx, row in enumerate(news_list[:24], start=1):
+            added = 0
+            for row in news_list[:30]:
                 title = clean_html_text(row.get("tit") or row.get("title") or "")
-                if not title:
+                if not title or title in seen_titles:
                     continue
+                seen_titles.add(title)
                 sub = clean_html_text(row.get("subcontent") or row.get("summary") or title)
                 oid = str(row.get("oid") or row.get("officeId") or "")
                 aid = str(row.get("aid") or row.get("articleId") or "")
@@ -368,24 +500,31 @@ def build_news():
                 )
                 dt_raw = str(row.get("dt") or row.get("datetime") or "")
                 tm = f"{dt_raw[8:10]}:{dt_raw[10:12]}" if len(dt_raw) >= 12 else datetime.now(KST).strftime("%H:%M")
+                picks = extract_picks_from_row(row, stock_lookup)
+                cat = "테마" if picks else classify_news_category(title, sub, "속보" if base_cat == "속보" else "속보")
+                matched_theme = "특징주 · 테마" if cat == "테마" else "실시간 시황"
+                if picks and picks[0]["name"] in theme_by_stock:
+                    matched_theme = theme_by_stock[picks[0]["name"]]
+                stock_label = picks[0]["name"] if picks else str(row.get("ohnm") or row.get("officeName") or "시장 속보")
                 items.append({
-                    "id": idx,
-                    "category": "속보",
-                    "theme": "실시간 시황",
-                    "stock": str(row.get("ohnm") or row.get("officeName") or "시장 속보"),
-                    "picks": [],
+                    "id": len(items) + 1,
+                    "category": cat,
+                    "theme": matched_theme,
+                    "stock": stock_label,
+                    "picks": picks,
                     "time": tm,
                     "url": url,
                     "title": title,
                     "summary": sub[:140],
                     "detail": f"{title}\n\n{sub}",
                 })
-            dbg(f"[NEWS-DBG] {tag} 성공 -> {len(items)}건 수집")
-            if items:
-                break
+                added += 1
+            dbg(f"[NEWS-DBG] {tag} -> {added}건 추가 (누적 {len(items)}건)")
         except Exception:
             continue
 
+    theme_cnt = sum(1 for x in items if x.get("category") == "테마")
+    dbg(f"[NEWS-DBG] 최종 뉴스 {len(items)}건 (테마 {theme_cnt}건 / 속보 {len(items) - theme_cnt}건)")
     return {"updated_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"), "items": items}
 
 
@@ -609,7 +748,6 @@ def build_mobile_theme_api_fallback():
             rows = js if isinstance(js, list) else (js.get("themes") or js.get("items") or js.get("groups") or [])
             if not isinstance(rows, list) or not rows:
                 continue
-            dbg(f"[THEME-DBG] 모바일 테마 샘플 키: {list(rows[0].keys()) if isinstance(rows[0], dict) else type(rows[0])}")
             themes = {}
             for r in rows[:28]:
                 t_name = str(r.get("name") or r.get("themeName") or "").strip()
@@ -692,7 +830,6 @@ def build_themes():
     if themes:
         with_stocks = sum(1 for v in themes.values() if isinstance(v, dict) and v.get("stocks"))
         prev_with_stocks = sum(1 for v in prev_themes.values() if isinstance(v, dict) and v.get("stocks"))
-        # 신규 수집 결과에 구성종목이 0개인데 기존 themes.json에는 종목이 들어있다면 기존 데이터 보존
         if with_stocks == 0 and prev_with_stocks > 0:
             dbg(f"[THEME-DBG] 신규 테마({len(themes)}개)에 구성종목이 없어 기존 종목 보유 테마({prev_with_stocks}개)를 유지합니다.")
             themes = prev_themes
@@ -711,8 +848,9 @@ if __name__ == "__main__":
     dbg("=== 시장 데이터 수집 시작 ===")
     with open("data/indices.json", "w", encoding="utf-8") as f:
         json.dump(build_indices(), f, ensure_ascii=False, indent=2)
-    with open("data/news.json", "w", encoding="utf-8") as f:
-        json.dump(build_news(), f, ensure_ascii=False, indent=2)
+    themes_payload = build_themes()
     with open("data/themes.json", "w", encoding="utf-8") as f:
-        json.dump(build_themes(), f, ensure_ascii=False, indent=2)
+        json.dump(themes_payload, f, ensure_ascii=False, indent=2)
+    with open("data/news.json", "w", encoding="utf-8") as f:
+        json.dump(build_news(themes_payload.get("themes")), f, ensure_ascii=False, indent=2)
     dbg("=== Done generating data/*.json ===")
