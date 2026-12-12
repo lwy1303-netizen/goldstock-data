@@ -65,15 +65,25 @@ def fmt_card(label, val, chg, pct, is_comma_int=False):
     }
 
 
+def load_existing_indices_map():
+    path = "data/indices.json"
+    if not os.path.exists(path):
+        return {}
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            js = json.load(f)
+        return {item.get("name"): item for item in (js.get("indices") or []) if item.get("name")}
+    except Exception:
+        return {}
+
+
 def fetch_investor_supply(sosok="01", title="코스피 투자자 수급 (억)"):
     try:
-        html = http_get(
-            f"https://finance.naver.com/sise/sise_index.naver?code={'KOSPI' if sosok == '01' else 'KOSDAQ'}",
-            encoding="euc-kr",
-        )
-        m_frg = re.search(r"외국인.*?([+-]?[\d,]+)\s*억", html, flags=re.S)
-        m_org = re.search(r"기관.*?([+-]?[\d,]+)\s*억", html, flags=re.S)
-        m_ind = re.search(r"개인.*?([+-]?[\d,]+)\s*억", html, flags=re.S)
+        url = f"https://finance.naver.com/sise/sise_index_day.naver?code={'KOSPI' if sosok == '01' else 'KOSDAQ'}&page=1"
+        html = http_get(url, encoding="euc-kr")
+        m_frg = re.search(r"외국인.*?([+-]?[\d,]+)", html, flags=re.S)
+        m_org = re.search(r"기관.*?([+-]?[\d,]+)", html, flags=re.S)
+        m_ind = re.search(r"개인.*?([+-]?[\d,]+)", html, flags=re.S)
         if m_frg and m_org and m_ind:
             return {
                 "name": title,
@@ -89,8 +99,27 @@ def fetch_investor_supply(sosok="01", title="코스피 투자자 수급 (억)"):
     return None
 
 
+def fetch_world_index_from_html(label, code):
+    try:
+        html = http_get(f"https://finance.naver.com/world/sise.naver?symbol={code}", encoding="euc-kr")
+        m_val = re.search(r'<strong class="trade_pt">([^<]+)</strong>', html)
+        m_chg = re.search(r'<span class="num_s">([^<]+)</span>', html)
+        m_pct = re.search(r'<span class="num_p">([^<]+)</span>', html)
+        if m_val:
+            val = parse_num(m_val.group(1))
+            chg = parse_num(m_chg.group(1)) if m_chg else 0
+            pct = parse_num(m_pct.group(1)) if m_pct else 0.0
+            if val > 0:
+                return fmt_card(label, val, chg, pct)
+    except Exception as e:
+        print(f"[WARN] World HTML {label} ({code}) skip: {e}")
+    return None
+
+
 def build_indices():
-    out = []
+    prev_map = load_existing_indices_map()
+    by_name = {}
+
     dom_targets = [
         ("KOSPI", "https://polling.finance.naver.com/api/realtime?query=SERVICE_INDEX:KOSPI"),
         ("KOSDAQ", "https://polling.finance.naver.com/api/realtime?query=SERVICE_INDEX:KOSDAQ"),
@@ -107,14 +136,14 @@ def build_indices():
             if rf in ("4", "5"):
                 cv = -abs(cv)
                 cr = -abs(cr)
-            out.append(fmt_card(label, nv, cv, cr))
+            by_name[label] = fmt_card(label, nv, cv, cr)
         except Exception as e:
             print(f"[WARN] Dom {label} skip: {e}")
 
     for sosok, label in [("01", "코스피 투자자 수급 (억)"), ("02", "코스닥 투자자 수급 (억)")]:
         sup = fetch_investor_supply(sosok, label)
         if sup:
-            out.append(sup)
+            by_name[label] = sup
 
     try:
         m_html = http_get("https://finance.naver.com/marketindex/", encoding="euc-kr")
@@ -129,7 +158,7 @@ def build_indices():
             if m_usd.group(3) == "하락":
                 c = -abs(c)
             pct = (c / (v - c) * 100.0) if (v - c) else 0.0
-            out.append(fmt_card("원/달러 환율", v, c, pct))
+            by_name["원/달러 환율"] = fmt_card("원/달러 환율", v, c, pct)
 
         m_wti = re.search(
             r'class="head oil".*?class="value">([\d,.]+)</span>.*?class="change">\s*([\d,.]+)</span>.*?class="blind">(상승|하락|보합)',
@@ -142,7 +171,7 @@ def build_indices():
             if m_wti.group(3) == "하락":
                 c = -abs(c)
             pct = (c / (v - c) * 100.0) if (v - c) else 0.0
-            out.append(fmt_card("WTI 국제유가", v, c, pct))
+            by_name["WTI 국제유가"] = fmt_card("WTI 국제유가", v, c, pct)
     except Exception as e:
         print(f"[WARN] Marketindex HTML skip: {e}")
 
@@ -154,7 +183,7 @@ def build_indices():
         ("필라델피아 반도체", "NAS@SOX"),
     ]
     for label, sym in world_targets:
-        added = False
+        card = None
         for api_url in [
             f"https://api.stock.naver.com/index/{sym}/basic",
             f"https://api.stock.naver.com/futures/{sym}/basic",
@@ -174,13 +203,39 @@ def build_indices():
                     chg = -abs(chg)
                     pct = -abs(pct)
                 if val > 0:
-                    out.append(fmt_card(label, val, chg, pct))
-                    added = True
+                    card = fmt_card(label, val, chg, pct)
                     break
             except Exception:
                 continue
-        if not added:
-            print(f"[WARN] World {label} ({sym}) unavailable")
+        if not card:
+            card = fetch_world_index_from_html(label, sym)
+        if card:
+            by_name[label] = card
+
+    ordered_names = [
+        "KOSPI",
+        "KOSDAQ",
+        "코스피200 선물",
+        "코스피 투자자 수급 (억)",
+        "코스닥 투자자 수급 (억)",
+        "나스닥 100 선물",
+        "원/달러 환율",
+        "DOW JONES",
+        "NASDAQ",
+        "S&P 500",
+        "필라델피아 반도체",
+        "WTI 국제유가",
+    ]
+    out = []
+    for name in ordered_names:
+        if name in by_name:
+            out.append(by_name[name])
+        elif name in prev_map:
+            out.append(prev_map[name])
+
+    for name, item in by_name.items():
+        if name not in ordered_names:
+            out.append(item)
 
     return {"updated_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"), "indices": out}
 
@@ -266,10 +321,6 @@ def fetch_kiwoom_token():
 
 
 def fetch_kiwoom_themes_and_stocks(token):
-    """
-    키움 REST API에서 테마 및 구성종목 등락률 조회 시도.
-    엔드포인트/TR 규격이 환경과 맞지 않거나 예외가 발생하면 빈 dict를 반환해 네이버 수집기로 폴백합니다.
-    """
     if not token:
         return {}
     try:
