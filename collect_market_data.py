@@ -488,6 +488,51 @@ def fetch_kiwoom_themes_and_stocks(token, host):
 
 
 def parse_naver_theme_detail_stocks(theme_no):
+    mob_urls = [
+        f"https://m.stock.naver.com/api/stocks/theme/{theme_no}?page=1&pageSize=60",
+        f"https://m.stock.naver.com/api/domestic/market/theme/{theme_no}/stocks?page=1&pageSize=60",
+        f"https://api.stock.naver.com/theme/{theme_no}/stocks?page=1&pageSize=60",
+    ]
+    for m_url in mob_urls:
+        st, txt, err = http_get_debug(
+            m_url,
+            headers={"Origin": "https://m.stock.naver.com", "Referer": f"https://m.stock.naver.com/domestic/theme/{theme_no}"},
+        )
+        if err or not txt:
+            continue
+        try:
+            js = json.loads(txt)
+            s_rows = js if isinstance(js, list) else (js.get("stocks") or js.get("items") or js.get("datas") or [])
+            if isinstance(s_rows, dict):
+                s_rows = s_rows.get("stocks") or s_rows.get("items") or []
+            if isinstance(s_rows, list) and s_rows:
+                stocks = []
+                seen = set()
+                for sr in s_rows:
+                    code = str(sr.get("itemCode") or sr.get("stockCode") or sr.get("code") or "").strip()
+                    s_name = clean_html_text(sr.get("stockName") or sr.get("itemName") or sr.get("name") or "")
+                    if len(code) != 6 or not code.isdigit() or not s_name or code in seen:
+                        continue
+                    cur = int(parse_num(sr.get("closePrice") or sr.get("nowVal") or sr.get("tradePrice") or 0))
+                    diff = int(parse_num(sr.get("compareToPreviousClosePrice") or sr.get("changeVal") or 0))
+                    chg = float(parse_num(sr.get("fluctuationsRatio") or sr.get("changeRate") or 0))
+                    p_code = str((sr.get("compareToPreviousPrice") or {}).get("code", ""))
+                    if p_code in ("4", "5") or chg < 0:
+                        diff = -abs(diff)
+                        if chg > 0:
+                            chg = -chg
+                    bid = int(parse_num(sr.get("buyPrice") or sr.get("bidPrice") or 0))
+                    ask = int(parse_num(sr.get("sellPrice") or sr.get("askPrice") or 0))
+                    vol = int(parse_num(sr.get("accumulatedTradingVolume") or sr.get("quant") or 0))
+                    amt = int(parse_num(sr.get("accumulatedTradingValue") or sr.get("amount") or 0))
+                    prev_vol = int(parse_num(sr.get("previousTradingVolume") or 0))
+                    seen.add(code)
+                    stocks.append([s_name, cur, diff, chg, bid, ask, vol, amt, prev_vol, code])
+                if stocks:
+                    return stocks
+        except Exception:
+            continue
+
     url = f"https://finance.naver.com/sise/sise_group_detail.naver?type=theme&no={theme_no}"
     st, html, err = http_get_debug(url, encoding="euc-kr")
     if err or not html:
@@ -497,7 +542,7 @@ def parse_naver_theme_detail_stocks(theme_no):
     seen_codes = set()
     for tr_m in re.finditer(r"<tr[^>]*>(.*?)</tr>", html, flags=re.S | re.I):
         tr_html = tr_m.group(1)
-        code_m = re.search(r"/item/main\.naver\?code=(\d{6})[^>]*>(.*?)</a>", tr_html, flags=re.S | re.I)
+        code_m = re.search(r"code=(\d{6})[^>]*>(.*?)</a>", tr_html, flags=re.S | re.I)
         if not code_m:
             continue
         code = code_m.group(1)
@@ -532,6 +577,20 @@ def parse_naver_theme_detail_stocks(theme_no):
     return stocks
 
 
+def extract_theme_no_from_row(row):
+    for k in ("no", "themeNo", "groupNo", "code", "themeCode", "id"):
+        val = str(row.get(k) or "").strip()
+        m = re.search(r"(\d+)", val)
+        if m:
+            return m.group(1)
+    for k in ("link", "url", "href", "detailUrl"):
+        val = str(row.get(k) or "").strip()
+        m = re.search(r"(?:no=|/theme/)(\d+)", val)
+        if m:
+            return m.group(1)
+    return ""
+
+
 def build_mobile_theme_api_fallback():
     dbg("[THEME-DBG] 네이버 모바일 테마 API 조회 시도")
     api_urls = [
@@ -550,18 +609,20 @@ def build_mobile_theme_api_fallback():
             rows = js if isinstance(js, list) else (js.get("themes") or js.get("items") or js.get("groups") or [])
             if not isinstance(rows, list) or not rows:
                 continue
+            dbg(f"[THEME-DBG] 모바일 테마 샘플 키: {list(rows[0].keys()) if isinstance(rows[0], dict) else type(rows[0])}")
             themes = {}
             for r in rows[:28]:
                 t_name = str(r.get("name") or r.get("themeName") or "").strip()
-                theme_no = str(r.get("no") or r.get("themeNo") or r.get("id") or "").strip()
+                theme_no = extract_theme_no_from_row(r)
                 chg_val = float(parse_num(r.get("changeRate") or r.get("fluctuationsRatio") or 0))
                 if not t_name:
                     continue
-                stocks = parse_naver_theme_detail_stocks(theme_no) if theme_no.isdigit() else []
+                stocks = parse_naver_theme_detail_stocks(theme_no) if theme_no else []
                 themes[t_name] = {"chg": chg_val, "stocks": stocks}
-                time.sleep(0.1)
+                time.sleep(0.08)
             if themes:
-                dbg(f"[THEME-DBG] 모바일 테마 API 수집 성공 -> {len(themes)}개")
+                with_st = sum(1 for v in themes.values() if v.get("stocks"))
+                dbg(f"[THEME-DBG] 모바일 테마 API 수집 성공 -> {len(themes)}개 (종목포함 {with_st}개)")
                 return themes
         except Exception:
             continue
@@ -580,7 +641,6 @@ def build_web_theme_fallback():
             dbg(f"[THEME-DBG] 테마 목록 조회 실패(page={page}) -> status={st}, err={err}")
             continue
 
-        # a 태그의 href 전체에서 sise_group_detail 및 type=theme, no=숫자를 유연하게 추출
         for tr_m in re.finditer(r"<tr[^>]*>(.*?)</tr>", html, flags=re.S | re.I):
             tr_html = tr_m.group(1)
             a_m = re.search(r"<a\b([^>]*)>(.*?)</a>", tr_html, flags=re.S | re.I)
@@ -616,9 +676,9 @@ def build_web_theme_fallback():
     for t_name, theme_no, chg_val in theme_candidates[:28]:
         stocks = parse_naver_theme_detail_stocks(theme_no)
         themes[t_name] = {"chg": chg_val, "stocks": stocks}
-        time.sleep(0.12)
+        time.sleep(0.1)
 
-    dbg(f"[THEME-DBG] 실제 강세 테마 수집 완료 -> {len(themes)}개 (상위: {list(themes.keys())[:5]})")
+    dbg(f"[THEME-DBG] 실제 강세 테마 수집 완료 -> {len(themes)}개")
     return themes
 
 
@@ -628,9 +688,22 @@ def build_themes():
     themes = fetch_kiwoom_themes_and_stocks(token, host)
     if not themes:
         themes = build_web_theme_fallback()
-    if not themes and prev_themes:
+
+    if themes:
+        with_stocks = sum(1 for v in themes.values() if isinstance(v, dict) and v.get("stocks"))
+        prev_with_stocks = sum(1 for v in prev_themes.values() if isinstance(v, dict) and v.get("stocks"))
+        # 신규 수집 결과에 구성종목이 0개인데 기존 themes.json에는 종목이 들어있다면 기존 데이터 보존
+        if with_stocks == 0 and prev_with_stocks > 0:
+            dbg(f"[THEME-DBG] 신규 테마({len(themes)}개)에 구성종목이 없어 기존 종목 보유 테마({prev_with_stocks}개)를 유지합니다.")
+            themes = prev_themes
+        elif prev_themes:
+            for k, v in themes.items():
+                if isinstance(v, dict) and not v.get("stocks") and isinstance(prev_themes.get(k), dict) and prev_themes[k].get("stocks"):
+                    v["stocks"] = prev_themes[k]["stocks"]
+    elif prev_themes:
         dbg(f"[THEME-DBG] 신규 수집 실패로 기존 themes.json({len(prev_themes)}개)을 보존합니다.")
         themes = prev_themes
+
     return {"updated_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"), "themes": themes}
 
 
