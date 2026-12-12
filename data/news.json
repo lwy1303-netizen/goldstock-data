@@ -1,9 +1,9 @@
 {
-  "updated_at": "2026-12-13 04:55:22",
+  "updated_at": "2026-12-13 05:04:53",
   "items": [
     {
       "id": 1,
-      "category": "테마",
+      "category": "속보",
       "theme": "",
       "stock": "",
       "picks": [],
@@ -15,7 +15,7 @@
     },
     {
       "id": 2,
-      "category": "테마",
+      "category": "속보",
       "theme": "",
       "stock": "",
       "picks": [],
@@ -39,7 +39,7 @@
     },
     {
       "id": 4,
-      "category": "테마",
+      "category": "속보",
       "theme": "",
       "stock": "",
       "picks": [],
@@ -51,7 +51,7 @@
     },
     {
       "id": 5,
-      "category": "테마",
+      "category": "속보",
       "theme": "",
       "stock": "",
       "picks": [],
@@ -63,7 +63,7 @@
     },
     {
       "id": 6,
-      "category": "테마",
+      "category": "속보",
       "theme": "",
       "stock": "",
       "picks": [],
@@ -76,7 +76,7 @@
     {
       "id": 7,
       "category": "테마",
-      "theme": "",
+      "theme": "탈 플라스틱(친환경/생분해성 등)",
       "stock": "",
       "picks": [],
       "title": "친환경 설비로 쓰레기 태우는 회사가 '1조짜리'…구리 생산·지역 열공급 '1석 3조' [K-INVESTORS]",
@@ -88,7 +88,7 @@
     {
       "id": 8,
       "category": "테마",
-      "theme": "",
+      "theme": "지능형로봇/인공지능(AI)",
       "stock": "",
       "picks": [],
       "title": "[주末머니]\"中증시, 상반기 수출 정점…하반기엔 OO주 주목 \"",
@@ -99,7 +99,7 @@
     },
     {
       "id": 9,
-      "category": "테마",
+      "category": "속보",
       "theme": "",
       "stock": "",
       "picks": [],
@@ -129,7 +129,7 @@
     {
       "id": 11,
       "category": "테마",
-      "theme": "",
+      "theme": "지능형로봇/인공지능(AI)",
       "stock": "",
       "picks": [],
       "title": "\"AI시대, 발표는 첫 장에서 승부 난다\"…투자 전문가들의 AI 사용법",
@@ -141,7 +141,7 @@
     {
       "id": 12,
       "category": "테마",
-      "theme": "",
+      "theme": "지능형로봇/인공지능(AI)",
       "stock": "",
       "picks": [],
       "title": "\"버텨요, 던져요?\"…반토막 난 반도체주, 1년 뒤 두 배 뛴 '그해'와 닮았다[주末머니]",
@@ -164,7 +164,7 @@
     },
     {
       "id": 14,
-      "category": "테마",
+      "category": "속보",
       "theme": "",
       "stock": "",
       "picks": [],
@@ -201,7 +201,7 @@
     {
       "id": 17,
       "category": "테마",
-      "theme": "",
+      "theme": "지능형로봇/인공지능(AI)",
       "stock": "",
       "picks": [],
       "title": "'증시 폭락 원인' 이스라엘 총리 바뀐다…AI 투자자 숨통 트일까[주末머니]",
@@ -282,7 +282,7 @@
     },
     {
       "id": 23,
-      "category": "테마",
+      "category": "속보",
       "theme": "",
       "stock": "",
       "picks": [],
@@ -294,7 +294,7 @@
     },
     {
       "id": 24,
-      "category": "테마",
+      "category": "속보",
       "theme": "",
       "stock": "",
       "picks": [],
@@ -306,7 +306,7 @@
     },
     {
       "id": 25,
-      "category": "테마",
+      "category": "속보",
       "theme": "",
       "stock": "",
       "picks": [],
@@ -319,7 +319,7 @@
     {
       "id": 26,
       "category": "테마",
-      "theme": "",
+      "theme": "지능형로봇/인공지능(AI)",
       "stock": "",
       "picks": [],
       "title": "코스피 5% ‘폭락’ “삼전닉스 황금기 ‘이때’ 온다”…AI 전문가가 반도체 말고 주목한 ‘이것’",
@@ -347,7 +347,7 @@
     },
     {
       "id": 28,
-      "category": "테마",
+      "category": "속보",
       "theme": "",
       "stock": "",
       "picks": [],
@@ -377,7 +377,7 @@
     {
       "id": 30,
       "category": "테마",
-      "theme": "",
+      "theme": "보안주(정보)",
       "stock": "",
       "picks": [],
       "title": "\"안 팔고 빌려준다\" 젠슨 황 선언 직격탄...관련주 '와르르'",
@@ -425,7 +425,7 @@
     {
       "id": 34,
       "category": "테마",
-      "theme": "",
+      "theme": "지능형로봇/인공지능(AI)",
       "stock": "",
       "picks": [],
       "title": "\"1만피 간다더니→4천피\"…덥석 내다팔면 후회한다?",
