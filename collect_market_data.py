@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-GoldStockInfo 자동 데이터 수집 및 장전예측 / 지금뜨는종목 / 종목복기 파이프라인 (v19)
-- 주요 시장 지수 10개 수집 복구 (KOSPI, KOSDAQ, 코스피200 선물, 원/달러 환율, 나스닥 100 선물, DOW JONES, NASDAQ, S&P 500, 필라델피아 반도체, VIX)
-- 네이버 모바일/웹/금융 API 다중 경로 + 직전 거래일(indices.json) 캐시 폴백으로 휴장/미수신 시에도 지수 유지
+GoldStockInfo 자동 데이터 수집 및 장전예측 / 지금뜨는종목 / 종목복기 파이프라인 (v20)
+- 기존 10개 지수 수집 경로 복구 + 원/달러 환율·나스닥 100 선물 다중 폴백 및 indices.json 캐시 유지
+- 강세 테마 전체 구성종목 시세 수집 + 테마/종목 매칭 기반 뉴스 분류
 """
 
 import os
@@ -23,7 +23,7 @@ HEADERS = {
         "AppleWebKit/537.36 (KHTML, like Gecko) "
         "Chrome/131.0.0.0 Safari/537.36"
     ),
-    "Referer": "https://m.stock.naver.com/",
+    "Referer": "https://finance.naver.com/",
     "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
 }
 
@@ -231,20 +231,8 @@ def detect_market_session(kiwoom_token: str = None):
     }
 
 
-def _extract_dict_candidate(data):
-    if not isinstance(data, dict):
-        return None
-    for k in ("result", "data", "basic", "item", "marketIndex"):
-        sub = data.get(k)
-        if isinstance(sub, dict) and any(
-            x in sub for x in ("closePrice", "calcPrice", "nowVal", "lastPrice", "tradePrice")
-        ):
-            return sub
-    return data
-
-
-def _parse_index_json(data):
-    d = _extract_dict_candidate(data)
+def _parse_standard_index_json(d: dict):
+    """기존 v16 지수 파서 (국내지수·선물·해외지수 호환)"""
     if not isinstance(d, dict):
         return None
     price = (
@@ -252,17 +240,12 @@ def _parse_index_json(data):
         or d.get("calcPrice")
         or d.get("nowVal")
         or d.get("lastPrice")
-        or d.get("tradePrice")
     )
     if price in (None, "", "-"):
         return None
-    if safe_float(price, -1.0) <= 0:
-        return None
-
     diff = (
         d.get("compareToPreviousClosePrice")
         or d.get("changePrice")
-        or d.get("change")
         or "0"
     )
     rate = (
@@ -277,7 +260,6 @@ def _parse_index_json(data):
         diff_val = -diff_val
     if rf in ("FALLING", "LOWER_LIMIT") and rate_val > 0:
         rate_val = -rate_val
-
     return {
         "price": str(price),
         "diff": f"{diff_val:+.2f}",
@@ -287,7 +269,7 @@ def _parse_index_json(data):
 
 
 def _fetch_exchange_usdkrw():
-    """원/달러 환율 조회 (m.stock / api.stock / finance.naver 다중 폴백)"""
+    """원/달러 환율 조회 (다중 엔드포인트 폴백)"""
     urls = [
         "https://m.stock.naver.com/api/marketindex/exchange/FX_USDKRW",
         "https://m.stock.naver.com/api/marketindex/exchange/FX_USDKRW/basic",
@@ -300,25 +282,23 @@ def _fetch_exchange_usdkrw():
             if r.status_code != 200:
                 continue
             d = r.json()
-            parsed = _parse_index_json(d)
-            if parsed:
+            parsed = _parse_standard_index_json(d)
+            if parsed and safe_float(parsed.get("price"), 0) > 0:
                 return parsed
-            # 일부 환율 응답의 중첩 리스트/객체 처리
             if isinstance(d, dict):
-                for key in ("exchangeInfo", "info", "list", "items"):
-                    val = d.get(key)
-                    if isinstance(val, list) and val and isinstance(val[0], dict):
-                        p2 = _parse_index_json(val[0])
-                        if p2:
+                for key in ("result", "data", "basic", "exchangeInfo", "info", "list", "items"):
+                    sub = d.get(key)
+                    if isinstance(sub, list) and sub and isinstance(sub[0], dict):
+                        p2 = _parse_standard_index_json(sub[0])
+                        if p2 and safe_float(p2.get("price"), 0) > 0:
                             return p2
-                    elif isinstance(val, dict):
-                        p2 = _parse_index_json(val)
-                        if p2:
+                    elif isinstance(sub, dict):
+                        p2 = _parse_standard_index_json(sub)
+                        if p2 and safe_float(p2.get("price"), 0) > 0:
                             return p2
         except Exception:
             continue
 
-    # HTML/시세 페이지 폴백
     try:
         r = requests.get("https://finance.naver.com/marketindex/", headers=HEADERS, timeout=7)
         if r.status_code == 200:
@@ -347,7 +327,7 @@ def _fetch_exchange_usdkrw():
 
 
 def _fetch_nasdaq_futures():
-    """나스닥 100 선물 조회 (NQcv1 / NQ=F / NDX 다중 엔드포인트 폴백)"""
+    """나스닥 100 선물 조회 (다중 엔드포인트 폴백)"""
     urls = [
         "https://api.stock.naver.com/futures/NQcv1",
         "https://api.stock.naver.com/futures/NQcv1/basic",
@@ -362,16 +342,23 @@ def _fetch_nasdaq_futures():
             if r.status_code != 200:
                 continue
             d = r.json()
-            parsed = _parse_index_json(d)
-            if parsed:
+            parsed = _parse_standard_index_json(d)
+            if parsed and safe_float(parsed.get("price"), 0) > 0:
                 return parsed
+            if isinstance(d, dict):
+                for key in ("result", "data", "basic", "item"):
+                    sub = d.get(key)
+                    if isinstance(sub, dict):
+                        p2 = _parse_standard_index_json(sub)
+                        if p2 and safe_float(p2.get("price"), 0) > 0:
+                            return p2
         except Exception:
             continue
     return None
 
 
 def fetch_indices():
-    """주요 시장 지수 10개 수집 (직전 indices.json 캐시 폴백 포함)"""
+    """주요 시장 지수 10개 수집 (v16 기본 경로 + 환율/나스닥100선물 폴백 + 기존 indices.json 캐시 유지)"""
     prev_payload = load_json("indices.json", default={}) or {}
     prev_map = {
         x.get("name"): x
@@ -389,14 +376,14 @@ def fetch_indices():
         ("필라델피아 반도체", "https://m.stock.naver.com/api/index/.SOX/basic"),
         ("VIX (공포지수)", "https://m.stock.naver.com/api/index/.VIX/basic"),
     ]
-    fetched_map = {}
 
+    fetched_map = {}
     for name, url in standard_targets:
         try:
             r = requests.get(url, headers=HEADERS, timeout=7)
             if r.status_code == 200:
-                parsed = _parse_index_json(r.json())
-                if parsed:
+                parsed = _parse_standard_index_json(r.json())
+                if parsed and parsed.get("price") not in (None, "", "-", "0"):
                     fetched_map[name] = {"name": name, **parsed}
         except Exception:
             pass
@@ -428,7 +415,7 @@ def fetch_indices():
             results.append(fetched_map[name])
         elif name in prev_map:
             cached = dict(prev_map[name])
-            log(f"[IDX-DBG] '{name}' 신규 응답 없음 -> 직전 영업일 캐시({cached.get('price')}) 유지")
+            log(f"[IDX-DBG] '{name}' 신규 응답 없음 -> 기존 캐시({cached.get('price')}) 유지")
             results.append(cached)
         else:
             log(f"[IDX-DBG] '{name}' 수집 실패 -> '-' 표시")
