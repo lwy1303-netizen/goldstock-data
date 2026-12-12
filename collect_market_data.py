@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-GoldStockInfo 자동 데이터 수집 및 장전예측 / 지금뜨는종목 / 종목복기 파이프라인 (v23)
+GoldStockInfo 자동 데이터 수집 및 장전예측 / 지금뜨는종목 / 종목복기 파이프라인 (v24)
 - 차트 분석 기간을 최대한 확장(최대 약 12개월 / 240거래일 일봉 조회 및 중·장기 고저/추세 반영)
 - 기존 10개 지수(국내3 + 환율·나스닥선물2 + 해외5), 테마 전체 구성종목 시세, 속보·테마 선별 유지
 """
@@ -966,11 +966,13 @@ def build_picks(themes: list, news_list: list, indices: list, session: dict, kiw
             f"약{prof['lookback_months']}개월({prof['lookback_days']}일)위치 {prof['long_pos']:.0f}% · 20일진폭 {prof['avg_range20']:.1f}%",
             cat_text,
         ]
-        risk_parts = ["넥스트장~장종료 전 당일 100% 청산(오버나잇 금지)"]
+        risk_parts = []
         if grade == "D":
-            risk_parts.insert(0, "단기 이격 과열/장대음봉·윗꼬리 부담(추격 금지)")
+            risk_parts.append("단기 이격 과열/장대음봉·윗꼬리 부담(추격 금지)")
         elif headwind:
             risk_parts.append("지수·VIX 역풍 구간(평소 대비 비중 50% 축소·짧은 손절 준수)")
+        else:
+            risk_parts.append("장중 변동성 확대 시 분할 진입·손절 기준 준수")
 
         premarket_picks.append({
             "category": "premarket",
@@ -1047,7 +1049,7 @@ def build_picks(themes: list, news_list: list, indices: list, session: dict, kiw
                     "tp_text": "당일 수급 탄력 추종",
                     "sl_text": "당일 시가·추세 이탈 시 청산",
                     "strength": f"{th['name']}({th['rate']:+.2f}%) 실시간 주도 섹터 · 당일 등락 {st['rate']:+.2f}%",
-                    "risk": "넥스트장~장종료 전 당일 100% 청산(오버나잇 금지) · 급등주 추격 유의",
+                    "risk": "급등주 추격 매수 유의 · 장중 추세 이탈 시 분할 정리",
                 })
                 if len(trending_picks) >= 6:
                     break
