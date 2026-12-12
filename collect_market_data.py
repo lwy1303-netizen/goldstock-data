@@ -17,11 +17,24 @@ def dbg(msg):
     print(f"[{ts}] {msg}", flush=True)
 
 
+def decode_bytes(raw, preferred="utf-8"):
+    if preferred == "utf-8":
+        try:
+            return raw.decode("utf-8")
+        except Exception:
+            return raw.decode("euc-kr", errors="replace")
+    else:
+        try:
+            return raw.decode("euc-kr")
+        except Exception:
+            return raw.decode("utf-8", errors="replace")
+
+
 def http_get_debug(url, headers=None, timeout=12, encoding="utf-8"):
     hdrs = {
         "User-Agent": UA,
-        "Referer": "https://finance.naver.com/",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,application/json,*/*;q=0.8",
+        "Referer": "https://stock.naver.com/",
+        "Accept": "application/json, text/plain, text/html, */*",
         "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
     }
     if headers:
@@ -30,16 +43,15 @@ def http_get_debug(url, headers=None, timeout=12, encoding="utf-8"):
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             status = getattr(resp, "status", 200)
+            ctype = (resp.headers.get("Content-Type") or "").lower()
             raw = resp.read()
-        try:
-            text = raw.decode(encoding)
-        except Exception:
-            text = raw.decode("euc-kr", errors="replace")
+        enc = "euc-kr" if "euc-kr" in ctype else encoding
+        text = decode_bytes(raw, enc)
         return status, text, None
     except urllib.error.HTTPError as e:
         err_body = ""
         try:
-            err_body = e.read().decode("utf-8", errors="replace")[:200]
+            err_body = decode_bytes(e.read(), "utf-8")[:200]
         except Exception:
             pass
         return e.code, err_body, f"HTTPError {e.code}: {e.reason}"
@@ -59,7 +71,7 @@ def http_post_json_debug(url, payload, headers=None, timeout=12):
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             status = getattr(resp, "status", 200)
-            raw_text = resp.read().decode("utf-8", errors="replace")
+            raw_text = decode_bytes(resp.read(), "utf-8")
         try:
             parsed = json.loads(raw_text)
             return status, parsed, raw_text, None
@@ -68,7 +80,7 @@ def http_post_json_debug(url, payload, headers=None, timeout=12):
     except urllib.error.HTTPError as e:
         err_body = ""
         try:
-            err_body = e.read().decode("utf-8", errors="replace")[:200]
+            err_body = decode_bytes(e.read(), "utf-8")[:200]
         except Exception:
             pass
         return e.code, None, err_body, f"HTTPError {e.code}: {e.reason}"
@@ -459,87 +471,137 @@ def fetch_kiwoom_themes_and_stocks(token, host):
     return {}
 
 
-def build_naver_themes_fallback():
-    dbg("[THEME-DBG] 네이버 금융 테마 수집기 실행")
-    status, html, err = http_get_debug("https://finance.naver.com/sise/theme.naver", encoding="euc-kr")
-    if err or not html:
-        dbg(f"[THEME-DBG] 네이버 테마 목록 요청 실패 -> status={status}, err={err}")
-        return {}
+def parse_theme_list_from_json_obj(obj):
+    found = []
+    def walk(node):
+        if isinstance(node, list):
+            for el in node:
+                if isinstance(el, dict):
+                    name = str(el.get("name") or el.get("themeName") or el.get("themaNm") or el.get("title") or "").strip()
+                    code = str(el.get("no") or el.get("code") or el.get("themeId") or el.get("themeNo") or "").strip()
+                    chg_raw = el.get("changeRate") or el.get("fluctuationsRatio") or el.get("chg") or el.get("rate") or 0
+                    if name and code and len(code) <= 10:
+                        found.append((code, name, float(parse_num(chg_raw))))
+                walk(el)
+        elif isinstance(node, dict):
+            for v in node.values():
+                walk(v)
+    walk(obj)
+    uniq = {}
+    for c, n, ch in found:
+        if c not in uniq:
+            uniq[c] = (c, n, ch)
+    return list(uniq.values())
 
-    raw_matches = re.findall(
-        r'<a[^>]+href=["\']([^"\']*sise_group_detail\.naver[^"\']*type=theme[^"\']*)["\'][^>]*>(.*?)</a>',
-        html,
-        flags=re.S | re.I,
-    )
-    if not raw_matches:
-        raw_matches = re.findall(
-            r'<a[^>]+href=["\']([^"\']*no=\d+[^"\']*type=theme[^"\']*)["\'][^>]*>(.*?)</a>',
-            html,
-            flags=re.S | re.I,
-        )
 
-    if not raw_matches:
-        sample_links = re.findall(r'<a[^>]+href=["\']([^"\']*theme[^"\']*)["\'][^>]*>', html, flags=re.I)[:5]
-        title_m = re.search(r"<title>(.*?)</title>", html, flags=re.S | re.I)
-        dbg(f"[THEME-DBG] 링크 미매칭 상세 -> status={status}, len={len(html)}, title={title_m.group(1).strip() if title_m else 'N/A'}, theme_links={sample_links}")
-        return {}
-
-    theme_links = []
+def parse_stocks_from_json_obj(obj):
+    stocks = []
     seen = set()
-    for href, raw_name in raw_matches:
-        clean_href = re.sub(r"&amp;", "&", href.strip())
-        if clean_href in seen:
+    def walk(node):
+        if isinstance(node, list):
+            for el in node:
+                if isinstance(el, dict):
+                    raw_c = str(el.get("itemCode") or el.get("stockCode") or el.get("code") or el.get("stk_cd") or "")
+                    m6 = re.search(r"(\d{6})", raw_c)
+                    code = m6.group(1) if m6 else ""
+                    s_name = str(el.get("stockName") or el.get("itemName") or el.get("name") or el.get("stk_nm") or "").strip()
+                    if len(code) == 6 and s_name and code not in seen:
+                        seen.add(code)
+                        cur = int(parse_num(el.get("closePrice") or el.get("nowVal") or el.get("cur_prc") or 0))
+                        diff = int(parse_num(el.get("compareToPreviousClosePrice") or el.get("changeVal") or el.get("pred_pre") or 0))
+                        chg = float(parse_num(el.get("fluctuationsRatio") or el.get("changeRate") or el.get("flu_rt") or 0))
+                        vol = int(parse_num(el.get("accumulatedTradingVolume") or el.get("acc_trde_qty") or el.get("vol") or 0))
+                        amt = int(parse_num(el.get("accumulatedTradingValue") or el.get("trde_prica") or el.get("amt") or 0))
+                        if chg < 0 and diff > 0:
+                            diff = -diff
+                        stocks.append([s_name, cur, diff, chg, 0, 0, vol, amt, 0, code])
+                walk(el)
+        elif isinstance(node, dict):
+            for v in node.values():
+                walk(v)
+    walk(obj)
+    return stocks
+
+
+def build_naver_themes_fallback():
+    dbg("[THEME-DBG] Npay 증권 / 네이버 테마 수집기 실행")
+
+    # 1) Npay 증권 테마 API 후보 시도
+    api_candidates = [
+        ("STOCK_API_THEMES", "https://stock.naver.com/api/domestic/market/theme?page=1&pageSize=30", "https://stock.naver.com", "https://stock.naver.com/market/stock/kr/theme"),
+        ("MOB_API_THEMES", "https://m.stock.naver.com/api/domestic/market/theme?page=1&pageSize=30", "https://m.stock.naver.com", "https://m.stock.naver.com/"),
+    ]
+    for tag, u, orig, ref in api_candidates:
+        st, txt, err = http_get_debug(u, headers={"Origin": orig, "Referer": ref})
+        if err or not txt:
+            dbg(f"[THEME-DBG] {tag} 실패 -> status={st}, err={err}")
             continue
-        seen.add(clean_href)
-        t_name = re.sub(r"<[^>]+>", "", raw_name)
-        t_name = re.sub(r"&#183;|&middot;", "·", t_name)
-        t_name = re.sub(r"\s+", " ", t_name).strip()
-        if not t_name:
-            continue
+        try:
+            js = json.loads(txt)
+            t_list = parse_theme_list_from_json_obj(js)
+            dbg(f"[THEME-DBG] {tag} 테마 추출 수 -> {len(t_list)}개")
+            if t_list:
+                themes = {}
+                for t_code, t_name, t_chg in t_list[:28]:
+                    stocks = []
+                    for d_url in [
+                        f"https://stock.naver.com/api/domestic/market/theme/{t_code}/stocks?page=1&pageSize=40",
+                        f"https://m.stock.naver.com/api/domestic/market/theme/{t_code}/stocks?page=1&pageSize=40",
+                    ]:
+                        dst, dtxt, derr = http_get_debug(d_url, headers={"Origin": orig, "Referer": ref})
+                        if not derr and dtxt:
+                            try:
+                                djs = json.loads(dtxt)
+                                stocks = parse_stocks_from_json_obj(djs)
+                                if stocks:
+                                    break
+                            except Exception:
+                                pass
+                    time.sleep(0.1)
+                    if stocks:
+                        themes[t_name] = {"chg": t_chg, "stocks": stocks}
+                if themes:
+                    dbg(f"[THEME-DBG] Npay API 테마 로드 완료 -> {len(themes)}개")
+                    return themes
+        except Exception as e:
+            dbg(f"[THEME-DBG] {tag} JSON 파싱 예외 -> {e}")
 
-        pos = html.find(href)
-        window = html[pos : pos + 450] if pos != -1 else ""
-        m_pct = re.search(r"([+-]?\d+(?:\.\d+)?)\s*%", re.sub(r"<[^>]+>", " ", window))
-        t_chg = float(m_pct.group(1)) if m_pct else 0.0
-        theme_links.append((clean_href, t_name, t_chg))
+    # 2) Npay 증권 웹페이지(/market/stock/kr/theme) HTML 파싱 시도
+    st, html, err = http_get_debug("https://stock.naver.com/market/stock/kr/theme", encoding="utf-8")
+    if not err and html:
+        m_nd = re.search(r'<script[^>]*id="__NEXT_DATA__"[^>]*>(.*?)</script>', html, flags=re.S)
+        if m_nd:
+            try:
+                nd_js = json.loads(m_nd.group(1))
+                t_list = parse_theme_list_from_json_obj(nd_js)
+                dbg(f"[THEME-DBG] __NEXT_DATA__ 테마 추출 수 -> {len(t_list)}개")
+                if t_list:
+                    themes = {}
+                    for t_code, t_name, t_chg in t_list[:28]:
+                        themes[t_name] = {"chg": t_chg, "stocks": []}
+                    return themes
+            except Exception as e:
+                dbg(f"[THEME-DBG] __NEXT_DATA__ 파싱 실패 -> {e}")
 
-    dbg(f"[THEME-DBG] 추출된 테마 후보 수 -> {len(theme_links)}개")
-    themes = {}
-    for href, t_name, t_chg in theme_links[:28]:
-        full_url = href if href.startswith("http") else f"https://finance.naver.com{href if href.startswith('/') else '/' + href}"
-        s_status, sub_html, s_err = http_get_debug(full_url, encoding="euc-kr")
-        stocks = []
-        if not s_err and sub_html:
-            sub_trs = re.findall(r"<tr[^>]*>(.*?)</tr>", sub_html, flags=re.S)
-            for str_row in sub_trs:
-                m_code = re.search(r'code=(\d{6})["&][^>]*>(.*?)</a>', str_row, flags=re.S)
-                if not m_code:
-                    continue
-                code = m_code.group(1)
-                s_name = re.sub(r"<[^>]+>", "", m_code.group(2))
-                s_name = re.sub(r"&#183;|&middot;", "·", s_name)
-                s_name = re.sub(r"\s+", " ", s_name).strip()
-                if not s_name or code == s_name:
-                    continue
-                nums = re.findall(r'<td[^>]*class="[^"]*number[^"]*"[^>]*>(.*?)</td>', str_row, flags=re.S)
-                clean_nums = [re.sub(r"<[^>]+>", "", n).strip() for n in nums]
-                cur = int(parse_num(clean_nums[0])) if len(clean_nums) > 0 else 0
-                diff = int(parse_num(clean_nums[1])) if len(clean_nums) > 1 else 0
-                chg = float(parse_num(clean_nums[2])) if len(clean_nums) > 2 else 0.0
-                if chg < 0 and diff > 0:
-                    diff = -diff
-                bid = int(parse_num(clean_nums[3])) if len(clean_nums) > 3 else 0
-                ask = int(parse_num(clean_nums[4])) if len(clean_nums) > 4 else 0
-                vol = int(parse_num(clean_nums[5])) if len(clean_nums) > 5 else 0
-                amt = int(parse_num(clean_nums[6])) if len(clean_nums) > 6 else 0
-                prev_vol = int(parse_num(clean_nums[7])) if len(clean_nums) > 7 else 0
-                stocks.append([s_name, cur, diff, chg, bid, ask, vol, amt, prev_vol, code])
-        time.sleep(0.1)
-        if stocks:
-            themes[t_name] = {"chg": t_chg, "stocks": stocks}
+        raw_pairs = re.findall(r'href=["\']([^"\']*theme[^"\']*)["\'][^>]*>(.*?)</a>', html, flags=re.S | re.I)
+        seen = set()
+        themes = {}
+        for href, raw_n in raw_pairs:
+            name = re.sub(r"<[^>]+>", " ", raw_n)
+            name = re.sub(r"\s+", " ", name).strip()
+            if not name or len(name) > 35 or name in seen:
+                continue
+            if any(k in href.lower() for k in ["no=", "theme/", "code="]):
+                seen.add(name)
+                themes[name] = {"chg": 0.0, "stocks": []}
+                if len(themes) >= 28:
+                    break
+        dbg(f"[THEME-DBG] HTML 테마 링크 추출 수 -> {len(themes)}개")
+        if themes:
+            return themes
 
-    dbg(f"[THEME-DBG] 최종 themes 개수 -> {len(themes)}개")
-    return themes
+    dbg("[THEME-DBG] 모든 테마 소스에서 0개 반환")
+    return {}
 
 
 def build_themes():
