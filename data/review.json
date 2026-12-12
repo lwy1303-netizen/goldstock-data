@@ -1,8 +1,9 @@
 {
-  "updated_at": "2026-12-13 02:26:25",
-  "is_trading_day": false,
+  "updated_at": "2026-12-13 02:40:50",
+  "today_str": "2026-12-13",
   "last_trade_date": "2026-12-11",
-  "date_source": "fallback",
-  "market_status_msg": "[CLOSED_NO_REVIEW] 휴장일(2026-12-13) — 장 미개장으로 신규 복기 미생성(최근 거래일: 2026-12-11).",
-  "reviews": []
+  "is_open_day": false,
+  "is_after_close": false,
+  "status_msg": "오늘은 휴장일(2026-12-13)입니다. 장이 열리지 않아 신규 복기를 생성하지 않으며, 직전 실제 영업일(2026-12-11) 기준 데이터만 유지합니다.",
+  "days": []
 }
