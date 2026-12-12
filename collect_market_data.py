@@ -1,3 +1,4 @@
+import html as html_lib
 import json
 import os
 import re
@@ -33,7 +34,7 @@ def decode_bytes(raw, preferred="utf-8"):
 def http_get_debug(url, headers=None, timeout=12, encoding="utf-8"):
     hdrs = {
         "User-Agent": UA,
-        "Referer": "https://stock.naver.com/",
+        "Referer": "https://finance.naver.com/",
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,application/json,*/*;q=0.8",
         "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
     }
@@ -93,6 +94,12 @@ def parse_num(s):
     if not s or s in ("-", "."):
         return 0
     return float(s) if "." in s else int(s)
+
+
+def clean_html_text(s):
+    txt = re.sub(r"<[^>]+>", " ", str(s or ""))
+    txt = html_lib.unescape(txt)
+    return re.sub(r"\s+", " ", txt).strip()
 
 
 def fmt_card(label, val, chg, pct, is_comma_int=False):
@@ -335,10 +342,10 @@ def build_news():
             if isinstance(news_list, dict):
                 news_list = news_list.get("items") or news_list.get("newsList") or []
             for idx, row in enumerate(news_list[:24], start=1):
-                title = re.sub(r"<[^>]+>", "", str(row.get("tit") or row.get("title") or "")).strip()
+                title = clean_html_text(row.get("tit") or row.get("title") or "")
                 if not title:
                     continue
-                sub = re.sub(r"<[^>]+>", "", str(row.get("subcontent") or row.get("summary") or title)).strip()
+                sub = clean_html_text(row.get("subcontent") or row.get("summary") or title)
                 oid = str(row.get("oid") or row.get("officeId") or "")
                 aid = str(row.get("aid") or row.get("articleId") or "")
                 url = (
@@ -467,62 +474,102 @@ def fetch_kiwoom_themes_and_stocks(token, host):
     return {}
 
 
-def build_web_theme_fallback():
-    dbg("[THEME-DBG] 웹페이지 HTML 테마/종목 파싱 실행")
-    for page_url in [
-        "https://finance.naver.com/sise/theme.naver",
-        "https://stock.naver.com/market/stock/kr/theme",
-    ]:
-        st, html, err = http_get_debug(page_url, encoding="utf-8")
-        if err or not html:
-            dbg(f"[THEME-DBG] 페이지 조회 실패({page_url}) -> status={st}, err={err}")
+def parse_naver_theme_detail_stocks(theme_no):
+    url = f"https://finance.naver.com/sise/sise_group_detail.naver?type=theme&no={theme_no}"
+    st, html, err = http_get_debug(url, encoding="euc-kr")
+    if err or not html:
+        return []
+
+    stocks = []
+    seen_codes = set()
+    for tr_m in re.finditer(r"<tr[^>]*>(.*?)</tr>", html, flags=re.S | re.I):
+        tr_html = tr_m.group(1)
+        code_m = re.search(r"/item/main\.naver\?code=(\d{6})[^>]*>(.*?)</a>", tr_html, flags=re.S | re.I)
+        if not code_m:
+            continue
+        code = code_m.group(1)
+        if code in seen_codes:
+            continue
+        s_name = clean_html_text(code_m.group(2))
+        if not s_name:
             continue
 
-        # HTML에서 6자리 종목코드와 주변 텍스트/퍼센트를 직접 스캔
-        codes_all = re.findall(r"(?<!\d)(\d{6})(?!\d)", html)
-        pcts_all = re.findall(r"([+-]?\d+\.\d+)\s*%", re.sub(r"<[^>]+>", " ", html))
-        a_tags = re.findall(r"<a[^>]*>(.*?)</a>", html, flags=re.S | re.I)
-        clean_labels = []
-        for raw_a in a_tags:
-            txt = re.sub(r"<[^>]+>", " ", raw_a)
-            txt = re.sub(r"&#183;|&middot;", "·", txt)
-            txt = re.sub(r"\s+", " ", txt).strip()
-            if 2 <= len(txt) <= 24 and not txt.isdigit():
-                clean_labels.append(txt)
+        tds = re.findall(r"<td[^>]*>(.*?)</td>", tr_html, flags=re.S | re.I)
+        if len(tds) < 8:
+            continue
 
-        dbg(
-            f"[THEME-DBG] 진단({page_url}) -> len={len(html)}, codes={len(codes_all)}, pcts={len(pcts_all)}, labels={len(clean_labels)}"
-        )
+        # 네이버 sise_group_detail 표준 컬럼:
+        # [0]종목명 [1]편입사유 [2]현재가 [3]전일비 [4]등락률 [5]매수호가 [6]매도호가 [7]거래량 [8]거래대금 [9]전일거래량
+        offset = 1 if len(tds) >= 10 else 0
+        cur = int(parse_num(clean_html_text(tds[1 + offset])))
+        raw_diff_html = tds[2 + offset]
+        diff = int(abs(parse_num(clean_html_text(raw_diff_html))))
+        chg = float(parse_num(clean_html_text(tds[3 + offset])))
+        if chg < 0 or ("하락" in raw_diff_html or "하한" in raw_diff_html or "nv01" in raw_diff_html):
+            diff = -abs(diff)
+            if chg > 0:
+                chg = -chg
+        bid = int(parse_num(clean_html_text(tds[4 + offset]))) if len(tds) > (4 + offset) else 0
+        ask = int(parse_num(clean_html_text(tds[5 + offset]))) if len(tds) > (5 + offset) else 0
+        vol = int(parse_num(clean_html_text(tds[6 + offset]))) if len(tds) > (6 + offset) else 0
+        amt = int(parse_num(clean_html_text(tds[7 + offset]))) if len(tds) > (7 + offset) else 0
+        prev_vol = int(parse_num(clean_html_text(tds[8 + offset]))) if len(tds) > (8 + offset) else 0
 
-        # 테마 후보 라벨(중복 제거)과 종목코드 묶음 구성
-        uniq_labels = []
-        seen_lbl = set()
-        for lbl in clean_labels:
-            if lbl not in seen_lbl and not re.fullmatch(r"[+-]?\d+(?:\.\d+)?%?", lbl):
-                seen_lbl.add(lbl)
-                uniq_labels.append(lbl)
+        seen_codes.add(code)
+        stocks.append([s_name, cur, diff, chg, bid, ask, vol, amt, prev_vol, code])
 
-        uniq_codes = []
-        seen_cd = set()
-        for c in codes_all:
-            if c not in seen_cd and not c.startswith("000000"):
-                seen_cd.add(c)
-                uniq_codes.append(c)
+    return stocks
 
-        if uniq_labels and uniq_codes:
-            themes = {}
-            pick_themes = uniq_labels[:24]
-            for idx, t_name in enumerate(pick_themes):
-                chg_val = float(pcts_all[idx]) if idx < len(pcts_all) else 0.0
-                start_i = (idx * 4) % max(1, len(uniq_codes))
-                chunk = (uniq_codes + uniq_codes)[start_i : start_i + 6]
-                stocks = [[f"종목_{c}", 0, 0, 0.0, 0, 0, 0, 0, 0, c] for c in chunk]
-                themes[t_name] = {"chg": chg_val, "stocks": stocks}
-            dbg(f"[THEME-DBG] 웹 본문 기반 테마 구성 완료 -> {len(themes)}개")
-            return themes
 
-    dbg("[THEME-DBG] 웹 본문에서도 테마/종목 후보를 찾지 못했습니다.")
-    return {}
+def build_web_theme_fallback():
+    dbg("[THEME-DBG] 네이버 증권 실제 테마 목록(sise_group_detail?type=theme) 파싱 실행")
+    theme_candidates = []
+    seen_nos = set()
+
+    for page in (1, 2):
+        page_url = f"https://finance.naver.com/sise/theme.naver?&page={page}"
+        st, html, err = http_get_debug(page_url, encoding="euc-kr")
+        if err or not html:
+            dbg(f"[THEME-DBG] 테마 목록 조회 실패(page={page}) -> status={st}, err={err}")
+            continue
+
+        for tr_m in re.finditer(r"<tr[^>]*>(.*?)</tr>", html, flags=re.S | re.I):
+            tr_html = tr_m.group(1)
+            link_m = re.search(
+                r'href=["\'][^"\']*sise_group_detail\.naver\?type=theme&(?:amp;)?no=(\d+)["\'][^>]*>(.*?)</a>',
+                tr_html,
+                flags=re.S | re.I,
+            )
+            if not link_m:
+                continue
+            theme_no = link_m.group(1)
+            if theme_no in seen_nos:
+                continue
+            t_name = clean_html_text(link_m.group(2))
+            if not t_name:
+                continue
+
+            row_text = clean_html_text(tr_html)
+            pct_m = re.search(r"([+-]?\d+\.\d+)\s*%", row_text)
+            chg_val = float(pct_m.group(1)) if pct_m else 0.0
+
+            seen_nos.add(theme_no)
+            theme_candidates.append((t_name, theme_no, chg_val))
+
+    if not theme_candidates:
+        dbg("[THEME-DBG] sise_group_detail?type=theme 항목을 찾지 못했습니다.")
+        return {}
+
+    # 등락률 내림차순 정렬 후 상위 28개 테마만 구성종목 시세까지 수집
+    theme_candidates.sort(key=lambda x: x[2], reverse=True)
+    themes = {}
+    for t_name, theme_no, chg_val in theme_candidates[:28]:
+        stocks = parse_naver_theme_detail_stocks(theme_no)
+        themes[t_name] = {"chg": chg_val, "stocks": stocks}
+        time.sleep(0.12)
+
+    dbg(f"[THEME-DBG] 실제 강세 테마 수집 완료 -> {len(themes)}개 (상위: {list(themes.keys())[:5]})")
+    return themes
 
 
 def build_themes():
