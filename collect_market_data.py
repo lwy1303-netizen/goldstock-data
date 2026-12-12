@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-GoldStockInfo 자동 데이터 수집 및 장전예측 / 지금뜨는종목 / 종목복기 파이프라인 (v14)
-- 주요 지수 10개 + 강세 테마 + 실시간 뉴스(stock.naver.com FLASHNEWS/THEME_FOCUS + HTML 폴백)
+GoldStockInfo 자동 데이터 수집 및 장전예측 / 지금뜨는종목 / 종목복기 파이프라인 (v15)
+- 주요 지수 10개 + 강세 테마 + 테마별 전체 구성종목 시세(현재가·전일비·등락률·매수/매도호가·거래량·거래대금·전일거래량)
+- 실시간 뉴스(stock.naver.com FLASHNEWS/RANKNEWS) 수집 + 테마·종목·촉매 키워드 자동 태깅
 - 최근 20거래일(한 달) 일봉 기반 종목별 변동성/고저 위치/거래량 분석 및 차등 목표·손절 산출
 - 장 운영 시간(평일 08:00~15:30) 외(장종료 후·장전·휴장일)에는 '지금뜨는종목' 자동 비움 & 대기 상태 전환
 - 키움 API(폴백: 네이버 일봉) 실제 거래일 검증으로 휴장일 복기 차단 및 AI 구조화 브리핑 생성
@@ -39,6 +40,13 @@ NEGATIVE_NOISE_KW = [
     "폭삭", "급락", "하락", "손실", "적자", "유출", "해지", "중단", "우려", "악재",
     "유상증자", "감자", "횡령", "배임", "거래정지", "관리종목", "불성실", "공매도 과열",
     "ETF", "자금 이탈", "순유출", "소송", "리콜"
+]
+
+THEME_NEWS_KW = [
+    "특징주", "관련주", "수혜주", "대장주", "테마", "상한가", "급등", "강세", "상승세",
+    "수주", "공급계약", "계약", "체결", "임상", "승인", "허가", "흑자전환", "사상최대",
+    "호실적", "어닝서프라이즈", "인수", "합병", "지분투자", "상용화", "MOU", "국책과제",
+    "신고가", "자사주", "장내매수", "무상증자", "부각", "반도체", "로봇", "AI", "바이오"
 ]
 
 
@@ -294,7 +302,7 @@ def fetch_indices():
 
 
 def fetch_themes_and_stocks():
-    """네이버 모바일 테마 API 기반 강세 테마 + 상위 구성종목 수집"""
+    """네이버 모바일 테마 API 기반 강세 테마 + 테마별 전체 구성종목 시세 수집"""
     themes = []
     try:
         r = requests.get(
@@ -313,33 +321,52 @@ def fetch_themes_and_stocks():
             stocks = []
             try:
                 sr = requests.get(
-                    f"https://m.stock.naver.com/api/stocks/theme/{t_no}?page=1&pageSize=8",
+                    f"https://m.stock.naver.com/api/stocks/theme/{t_no}?page=1&pageSize=50",
                     headers=HEADERS,
-                    timeout=7,
+                    timeout=8,
                 )
                 sdata = sr.json()
                 slist = sdata.get("stocks") or sdata.get("result") or []
-                for idx_s, st in enumerate(slist[:6]):
+                for idx_s, st in enumerate(slist):
                     code = str(st.get("itemCode") or st.get("code") or "").strip()
                     sname = str(st.get("stockName") or st.get("name") or "").strip()
                     sprice = safe_int(st.get("closePrice") or st.get("nowVal") or 0)
+                    sdiff = safe_int(st.get("compareToPreviousClosePrice") or st.get("changePrice") or 0)
                     srate = safe_float(st.get("fluctuationsRatio") or st.get("changeRate") or 0)
+                    rf = (st.get("compareToPreviousPrice") or {}).get("name", "")
+                    if rf in ("FALLING", "LOWER_LIMIT") and sdiff > 0:
+                        sdiff = -sdiff
+                    if rf in ("FALLING", "LOWER_LIMIT") and srate > 0:
+                        srate = -srate
+
+                    bid_p = safe_int(st.get("buyPrice") or st.get("bidPrice") or st.get("askPrice1") or 0)
+                    ask_p = safe_int(st.get("sellPrice") or st.get("askPrice") or st.get("bidPrice1") or 0)
+                    vol_q = safe_int(st.get("accumulatedTradingVolume") or st.get("volume") or 0)
+                    prev_vol_q = safe_int(st.get("previousTradingVolume") or st.get("prevVolume") or 0)
+
                     amt_raw = st.get("accumulatedTradingValue")
                     if amt_raw is not None:
-                        samt_eok = (
-                            safe_int(str(amt_raw).replace("백만", "")) // 100
-                            if "백만" in str(amt_raw)
-                            else safe_int(amt_raw)
-                        )
+                        amt_str = str(amt_raw)
+                        if "백만" in amt_str:
+                            samt_eok = safe_int(amt_str.replace("백만", "")) // 100
+                        else:
+                            raw_num = safe_int(amt_raw)
+                            samt_eok = raw_num // 100 if raw_num >= 100 else raw_num
                     else:
                         samt_eok = 0
+
                     if code and sname:
                         stocks.append({
                             "code": code,
                             "name": sname,
                             "price": sprice,
+                            "diff": sdiff,
                             "rate": srate,
+                            "bid": bid_p,
+                            "ask": ask_p,
+                            "vol": vol_q,
                             "amount_eok": samt_eok,
+                            "prevVol": prev_vol_q,
                             "is_leader": (idx_s == 0),
                         })
             except Exception:
@@ -354,26 +381,36 @@ def fetch_themes_and_stocks():
         log(f"[THEME-DBG] 테마 수집 예외: {e}")
 
     themes.sort(key=lambda x: x["rate"], reverse=True)
-    log(f"[THEME-DBG] 테마 수집 완료 -> {len(themes)}개")
+    log(f"[THEME-DBG] 테마 수집 완료 -> {len(themes)}개 (구성종목 전체 수집)")
     return themes
 
 
-def fetch_news(last_trade_date: str = None):
+def fetch_news(last_trade_date: str = None, themes: list = None):
     """
     실시간 증시 뉴스 수집 (stock.naver.com/api/domestic/news/list 검증 구조):
-    - 허용 category: MAINNEWS -> '테마', FLASHNEWS / RANKNEWS -> '속보'
-    - 오늘 날짜 우선 조회 후 빈 결과 시 직전 거래일(last_trade_date) 및 날짜 미지정 조회
+    - 허용 category: MAINNEWS, FLASHNEWS, RANKNEWS
+    - 테마명/구성종목/촉매 키워드 매칭 시 '테마' 카테고리와 종목코드(picks) 자동 부여
     """
     news_list = []
     seen = set()
     now_kst = datetime.now(KST)
+
+    # 테마·종목 역매핑 테이블 구축
+    stock_to_info = {}
+    for th in (themes or []):
+        t_name = th.get("name", "")
+        for st in th.get("stocks", []):
+            sname = st.get("name", "")
+            scode = st.get("code", "")
+            if len(sname) >= 2 and scode and sname not in stock_to_info:
+                stock_to_info[sname] = {"code": scode, "theme": t_name}
 
     date_params = [now_kst.strftime("%Y%m%d")]
     if last_trade_date:
         ltd = last_trade_date.replace("-", "")
         if ltd and ltd not in date_params:
             date_params.append(ltd)
-    date_params.append("")  # date 미지정 폴백
+    date_params.append("")
 
     api_headers = {
         "User-Agent": HEADERS["User-Agent"],
@@ -382,17 +419,13 @@ def fetch_news(last_trade_date: str = None):
         "Accept-Language": "ko-KR,ko;q=0.9",
     }
 
-    category_map = [
-        ("MAINNEWS", "테마"),
-        ("FLASHNEWS", "속보"),
-        ("RANKNEWS", "속보"),
-    ]
+    api_cats = ["MAINNEWS", "FLASHNEWS", "RANKNEWS"]
 
     for d_ymd in date_params:
-        for api_cat, ui_cat in category_map:
+        for api_cat in api_cats:
             url = (
                 f"https://stock.naver.com/api/domestic/news/list"
-                f"?category={api_cat}&page=1&pageSize=20"
+                f"?category={api_cat}&page=1&pageSize=25"
                 + (f"&date={d_ymd}" if d_ymd else "")
             )
             try:
@@ -414,6 +447,9 @@ def fetch_news(last_trade_date: str = None):
                         continue
                     seen.add(title)
 
+                    raw_sub = art.get("subcontent") or art.get("summary") or ""
+                    summary = BeautifulSoup(str(raw_sub), "html.parser").get_text().strip()
+
                     oid = str(art.get("officeId") or "").strip()
                     aid = str(art.get("articleId") or "").strip()
                     link = (
@@ -429,15 +465,36 @@ def fetch_news(last_trade_date: str = None):
                     else:
                         tm = now_kst.strftime("%H:%M")
 
+                    # 기사 제목·요약 내 관련 종목 & 테마 자동 매칭
+                    full_txt = f"{title} {summary}"
+                    matched_picks = []
+                    matched_theme = ""
+                    for sname, sinfo in stock_to_info.items():
+                        if sname in title or (len(sname) >= 3 and sname in summary):
+                            matched_picks.append({"name": sname, "code": sinfo["code"]})
+                            if not matched_theme:
+                                matched_theme = sinfo["theme"]
+                            if len(matched_picks) >= 3:
+                                break
+
+                    has_theme_kw = any(kw in full_txt for kw in THEME_NEWS_KW)
+                    is_theme_news = bool(matched_picks) or (has_theme_kw and api_cat == "MAINNEWS")
+                    ui_cat = "테마" if is_theme_news else "속보"
+
                     news_list.append({
+                        "id": len(news_list) + 1,
                         "category": ui_cat,
+                        "theme": matched_theme,
+                        "stock": matched_picks[0]["name"] if matched_picks else "",
+                        "picks": matched_picks,
                         "title": title,
+                        "summary": summary or title,
                         "source": str(art.get("officeHname") or art.get("officeName") or "네이버증권"),
                         "time": tm,
                         "url": link,
                     })
                     added += 1
-                    if len(news_list) >= 35:
+                    if len(news_list) >= 48:
                         break
 
                 if added > 0:
@@ -445,13 +502,13 @@ def fetch_news(last_trade_date: str = None):
             except Exception as e:
                 log(f"[NEWS-DBG] {api_cat} 예외: {type(e).__name__}: {e}")
 
-        if len(news_list) >= 20:
+        if len(news_list) >= 36:
             break
 
     t_cnt = sum(1 for x in news_list if x["category"] == "테마")
     f_cnt = sum(1 for x in news_list if x["category"] == "속보")
     log(f"[NEWS-DBG] 최종 뉴스 {len(news_list)}건 (테마 {t_cnt}건 / 속보 {f_cnt}건)")
-    return news_list[:35]
+    return news_list[:48]
 
 
 def match_direct_catalyst(stock_name: str, news_list: list):
@@ -471,7 +528,7 @@ def match_direct_catalyst(stock_name: str, news_list: list):
 def analyze_20d_profile(candles: list):
     """최소 20거래일(약 한 달) 일봉 기반 변동성·고저 위치·거래량·윗꼬리 분석"""
     if len(candles) < 20:
-        return None  # 신규 상장 또는 20거래일 미만 고변동 리스크 제외
+        return None
 
     recent20 = candles[-20:]
     last = recent20[-1]
@@ -493,7 +550,6 @@ def analyze_20d_profile(candles: list):
     from_high20_pct = ((last["close"] - high20) / high20 * 100.0) if high20 > 0 else 0.0
     range20_pos = ((last["close"] - low20) / (high20 - low20) * 100.0) if high20 > low20 else 50.0
 
-    # 최근 20일 평균 일중 변동폭 ((고가 - 저가) / 시가)
     daily_ranges = []
     for c in recent20:
         base = c["open"] if c["open"] > 0 else c["close"]
@@ -505,7 +561,6 @@ def analyze_20d_profile(candles: list):
     vol_ratio20 = (last["volume"] / avg_vol20) if avg_vol20 > 0 else 1.0
     last_amt_eok = last["amount_eok"] if last["amount_eok"] > 0 else int(sum(amts[-3:]) / 3)
 
-    # 고점 장대음봉 / 긴 윗꼬리 과열 압력 체크
     body = abs(last["close"] - last["open"])
     upper_wick = max(0, last["high"] - max(last["open"], last["close"]))
     is_bearish_heavy = (last["close"] < last["open"]) and (vol_ratio20 >= 1.5)
@@ -555,10 +610,9 @@ def build_picks(themes: list, news_list: list, indices: list, session: dict, kiw
             "오버나잇 없이 장 종료 전 전량 청산 원칙을 준수하세요."
         )
 
-    # 후보군 수집 (강세 테마 상위 12개 섹터)
     cand_map = {}
     for th in themes[:12]:
-        for st in th.get("stocks", []):
+        for st in th.get("stocks", [])[:4]:
             code = st["code"]
             if code not in cand_map:
                 cand_map[code] = {
@@ -577,15 +631,14 @@ def build_picks(themes: list, news_list: list, indices: list, session: dict, kiw
         candles = fetch_daily_candles(code, kiwoom_token=kiwoom_token, count=25)
         prof = analyze_20d_profile(candles)
         if not prof:
-            continue  # 20거래일 미만 신규 상장주 제외
+            continue
 
         amt_eok = max(prof["amount_eok"], item["live_amt"])
         if amt_eok < 250 and prof["vol_ratio20"] < 0.85:
-            continue  # 거래대금·거래량 공백 종목 필터링
+            continue
 
         has_cat, cat_text = match_direct_catalyst(item["name"], news_list)
 
-        # 등급 및 상태 판별 (고점 장대음봉·윗꼬리·이격 과열 D등급 분리)
         is_overheated = (
             prof["gap5_pct"] >= 8.5
             or prof["gap20_pct"] >= 22.0
@@ -623,12 +676,11 @@ def build_picks(themes: list, news_list: list, indices: list, session: dict, kiw
             grade = "C"
             grade_label = "C등급 · 수급 탄력 관찰"
 
-        # 최근 20거래일 평균 변동폭(avg_range20) & 위치 기반 종목별 차등 목표 익절 / 손절 계산
         base_tp = prof["avg_range20"] * (1.05 if has_cat else 0.90)
         if prof["range20_pos"] >= 82.0:
-            base_tp *= 0.85  # 한 달 고점 부근 저항 감안
+            base_tp *= 0.85
         if headwind:
-            base_tp *= 0.82  # 역풍 시 목표치 보수 축소
+            base_tp *= 0.82
         target_pct = round(min(7.8, max(2.6, base_tp)), 1)
 
         base_sl = prof["avg_range20"] * 0.58
@@ -692,14 +744,12 @@ def build_picks(themes: list, news_list: list, indices: list, session: dict, kiw
             "risk": " / ".join(risk_parts),
         })
 
-    # 정렬 (A/B/C 우선, D는 최대 1개 참고용으로 하단 배치)
     non_d = [p for p in premarket_picks if p["grade"] != "D"]
     only_d = [p for p in premarket_picks if p["grade"] == "D"]
     non_d.sort(key=lambda x: (x["grade"], -x["score"], -x["amount_eok"]))
     limit_cnt = 6 if headwind else 8
     final_premarket = (non_d[: limit_cnt - 1] + only_d[:1]) if only_d else non_d[:limit_cnt]
 
-    # 지금뜨는종목: 실제 개장일 08:00~15:30 장 운영 중에만 활성, 장종료 후·휴장일에는 빈 배열([])
     trending_picks = []
     if session["is_live_session"]:
         used_codes = set()
@@ -781,7 +831,6 @@ def update_history_and_review(picks_payload: dict, session: dict, kiwoom_token: 
     today_str = session["today_str"]
     last_trade_date = session["last_trade_date"]
 
-    # 휴장일 더미 스냅샷 자동 정리
     if not session["is_open_day"] and today_str in history:
         del history[today_str]
         log(f"[REVIEW-DBG] 휴장일 더미 스냅샷 제거: {today_str}")
@@ -937,7 +986,7 @@ def main():
 
     indices = fetch_indices()
     themes = fetch_themes_and_stocks()
-    news = fetch_news(last_trade_date=session["last_trade_date"])
+    news = fetch_news(last_trade_date=session["last_trade_date"], themes=themes)
     picks = build_picks(themes, news, indices, session, kiwoom_token=kiwoom_token)
     review = update_history_and_review(picks, session, kiwoom_token=kiwoom_token)
 
