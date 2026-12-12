@@ -455,6 +455,7 @@ def fetch_news(last_trade_date: str = None):
         except Exception as e:
             log(f"[NEWS-DBG] {ui_cat} API 예외: {type(e).__name__}: {e}")
 
+    # API에서 못 가져왔을 때 네이버 금융 증시 뉴스 HTML 폴백
     if not news_list:
         html_urls = [
             "https://finance.naver.com/news/news_list.naver?mode=LSS2D&section_id=101&section_id2=258",
@@ -469,12 +470,15 @@ def fetch_news(last_trade_date: str = None):
                 except Exception:
                     html_txt = raw_bytes.decode("utf-8", errors="ignore")
                 soup = BeautifulSoup(html_txt, "html.parser")
-                anchors = soup.select("a[href*='article_id='], a[href*='/mnews/article/'], a[href*='news_read.naver']")
                 added = 0
-                for a in anchors:
+                for a in soup.find_all("a", href=True):
                     title = a.get_text(" ", strip=True)
                     href = (a.get("href") or "").strip()
-                    if not title or len(title) < 6 or title in seen:
+                    if not title or len(title) < 10 or title in seen:
+                        continue
+                    if not any(k in href for k in ("news", "article", "read.naver")):
+                        continue
+                    if any(skip in title for skip in ("로그인", "회원가입", "전체기사", "이전", "다음", "증권 홈", "뉴스 홈")):
                         continue
                     seen.add(title)
                     if href.startswith("/"):
@@ -484,7 +488,7 @@ def fetch_news(last_trade_date: str = None):
                         "title": title,
                         "source": "네이버금융",
                         "time": now_kst.strftime("%H:%M"),
-                        "url": href or "https://finance.naver.com/news/",
+                        "url": href,
                     })
                     added += 1
                     if len(news_list) >= 30:
@@ -493,7 +497,7 @@ def fetch_news(last_trade_date: str = None):
                     log(f"[NEWS-DBG] HTML 폴백({h_url.split('/')[-1]}) -> {added}건 수집")
                     break
                 else:
-                    log(f"[NEWS-DBG] HTML 폴백({h_url.split('/')[-1]}) HTTP {resp.status_code}, 링크 0건")
+                    log(f"[NEWS-DBG] HTML 폴백({h_url.split('/')[-1]}) HTTP {resp.status_code}, 대상 링크 0건")
             except Exception as e:
                 log(f"[NEWS-DBG] HTML 폴백 예외: {type(e).__name__}: {e}")
 
