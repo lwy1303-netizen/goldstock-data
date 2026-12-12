@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-13 05:04:53",
+  "updated_at": "2026-12-13 05:09:28",
   "items": [
     {
       "name": "KOSPI",
@@ -31,45 +31,45 @@
     },
     {
       "name": "나스닥 100 선물",
-      "price": "0",
-      "diff": "+0.00",
-      "rate": "+0.00%",
+      "price": "-",
+      "diff": "0.00",
+      "rate": "0.00%",
       "rate_num": 0.0
     },
     {
       "name": "DOW JONES",
-      "price": "48,993.88",
-      "diff": "-154.71",
-      "rate": "-0.31%",
-      "rate_num": -0.31
+      "price": "-",
+      "diff": "0.00",
+      "rate": "0.00%",
+      "rate_num": 0.0
     },
     {
       "name": "NASDAQ",
-      "price": "23,587.96",
-      "diff": "+253.62",
-      "rate": "+1.09%",
-      "rate_num": 1.09
+      "price": "-",
+      "diff": "0.00",
+      "rate": "0.00%",
+      "rate_num": 0.0
     },
     {
       "name": "S&P 500",
-      "price": "7,066.17",
-      "diff": "+19.60",
-      "rate": "+0.28%",
-      "rate_num": 0.28
+      "price": "-",
+      "diff": "0.00",
+      "rate": "0.00%",
+      "rate_num": 0.0
     },
     {
       "name": "필라델피아 반도체",
-      "price": "9,167.84",
-      "diff": "+372.89",
-      "rate": "+4.24%",
-      "rate_num": 4.24
+      "price": "-",
+      "diff": "0.00",
+      "rate": "0.00%",
+      "rate_num": 0.0
     },
     {
       "name": "VIX (공포지수)",
-      "price": "23.25",
-      "diff": "-2.98",
-      "rate": "-11.36%",
-      "rate_num": -11.36
+      "price": "-",
+      "diff": "0.00",
+      "rate": "0.00%",
+      "rate_num": 0.0
     }
   ]
 }
