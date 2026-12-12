@@ -1,12 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-GoldStockInfo 자동 데이터 수집 및 장전예측 / 지금뜨는종목 / 종목복기 파이프라인 (v17)
-- 주요 지수 10개 + 강세 테마 + 테마별 전체 구성종목 시세
-- 실시간 뉴스(stock.naver.com FLASHNEWS/RANKNEWS) 수집 + 실제 테마/종목 매칭 기반 '테마' 분류 (속보 혼입 방지)
-- 최근 20거래일(한 달) 일봉 기반 종목별 변동성/고저 위치/거래량 분석 및 차등 목표·손절 산출
-- 장 운영 시간(평일 08:00~15:30) 외(장종료 후·장전·휴장일)에는 '지금뜨는종목' 자동 비움 & 대기 상태 전환
-- 키움 API(폴백: 네이버 일봉) 실제 거래일 검증으로 휴장일 복기 차단 및 AI 구조화 브리핑 생성
+GoldStockInfo 자동 데이터 수집 및 장전예측 / 지금뜨는종목 / 종목복기 파이프라인 (v18)
+- 원/달러 환율 및 나스닥 100 선물 엔드포인트·키 다중 폴백 보완
 """
 
 import os
@@ -42,7 +38,6 @@ NEGATIVE_NOISE_KW = [
     "ETF", "자금 이탈", "순유출", "소송", "리콜"
 ]
 
-# 실제 테마/종목 매칭용 키워드 (일반 증시 시황/공모주/단순 'AI'·'강세' 과다 매칭 배제)
 THEME_FOCUS_KW = [
     "특징주", "관련주", "수혜주", "대장주", "테마주", "상한가", "급등주",
     "공급계약", "단독 수주", "임상", "품목허가", "흑자전환", "무상증자", "지분투자"
@@ -235,56 +230,95 @@ def detect_market_session(kiwoom_token: str = None):
     }
 
 
+def _parse_index_json(d: dict):
+    if not isinstance(d, dict):
+        return None
+    price = (
+        d.get("closePrice")
+        or d.get("calcPrice")
+        or d.get("nowVal")
+        or d.get("lastPrice")
+        or d.get("tradePrice")
+    )
+    if price in (None, "", "-"):
+        return None
+    diff = (
+        d.get("compareToPreviousClosePrice")
+        or d.get("changePrice")
+        or d.get("change")
+        or "0"
+    )
+    rate = (
+        d.get("fluctuationsRatio")
+        or d.get("changeRate")
+        or "0"
+    )
+    rf = (d.get("compareToPreviousPrice") or {}).get("name", "")
+    diff_val = safe_float(diff)
+    rate_val = safe_float(rate)
+    if rf in ("FALLING", "LOWER_LIMIT") and diff_val > 0:
+        diff_val = -diff_val
+    if rf in ("FALLING", "LOWER_LIMIT") and rate_val > 0:
+        rate_val = -rate_val
+    if safe_float(price, -1.0) <= 0:
+        return None
+    return {
+        "price": str(price),
+        "diff": f"{diff_val:+.2f}",
+        "rate": f"{rate_val:+.2f}%",
+        "rate_num": rate_val,
+    }
+
+
 def fetch_indices():
+    """주요 시장 지수 10개 수집 (환율·나스닥100선물 다중 엔드포인트 폴백 포함)"""
     targets = [
-        ("KOSPI", "https://m.stock.naver.com/api/index/KOSPI/basic"),
-        ("KOSDAQ", "https://m.stock.naver.com/api/index/KOSDAQ/basic"),
-        ("코스피200 선물", "https://m.stock.naver.com/api/index/KPI200/basic"),
-        ("원/달러 환율", "https://m.stock.naver.com/api/marketindex/exchange/FX_USDKRW"),
-        ("나스닥 100 선물", "https://api.stock.naver.com/futures/NQcv1"),
-        ("DOW JONES", "https://api.stock.naver.com/index/.DJI/basic"),
-        ("NASDAQ", "https://api.stock.naver.com/index/.IXIC/basic"),
-        ("S&P 500", "https://api.stock.naver.com/index/.INX/basic"),
-        ("필라델피아 반도체", "https://api.stock.naver.com/index/.SOX/basic"),
-        ("VIX (공포지수)", "https://api.stock.naver.com/index/.VIX/basic"),
+        ("KOSPI", ["https://m.stock.naver.com/api/index/KOSPI/basic"]),
+        ("KOSDAQ", ["https://m.stock.naver.com/api/index/KOSDAQ/basic"]),
+        ("코스피200 선물", ["https://m.stock.naver.com/api/index/KPI200/basic"]),
+        (
+            "원/달러 환율",
+            [
+                "https://m.stock.naver.com/api/marketindex/exchange/FX_USDKRW",
+                "https://m.stock.naver.com/api/marketindex/exchange/FX_USDKRW/basic",
+                "https://api.stock.naver.com/marketindex/exchange/FX_USDKRW",
+                "https://stock.naver.com/api/securityService/marketindex/exchange/FX_USDKRW",
+            ],
+        ),
+        (
+            "나스닥 100 선물",
+            [
+                "https://api.stock.naver.com/futures/NQcv1",
+                "https://m.stock.naver.com/api/futures/NQcv1/basic",
+                "https://m.stock.naver.com/api/futures/NQcv1",
+                "https://m.stock.naver.com/api/index/NDX/basic",
+            ],
+        ),
+        ("DOW JONES", ["https://m.stock.naver.com/api/index/.DJI/basic"]),
+        ("NASDAQ", ["https://m.stock.naver.com/api/index/.IXIC/basic"]),
+        ("S&P 500", ["https://m.stock.naver.com/api/index/.INX/basic"]),
+        ("필라델피아 반도체", ["https://m.stock.naver.com/api/index/.SOX/basic"]),
+        ("VIX (공포지수)", ["https://m.stock.naver.com/api/index/.VIX/basic"]),
     ]
     results = []
-    for name, url in targets:
-        try:
-            r = requests.get(url, headers=HEADERS, timeout=7)
-            d = r.json()
-            price = (
-                d.get("closePrice")
-                or d.get("calcPrice")
-                or d.get("nowVal")
-                or d.get("lastPrice")
-                or "0"
-            )
-            diff = (
-                d.get("compareToPreviousClosePrice")
-                or d.get("changePrice")
-                or "0"
-            )
-            rate = (
-                d.get("fluctuationsRatio")
-                or d.get("changeRate")
-                or "0"
-            )
-            rf = d.get("compareToPreviousPrice", {}).get("name", "")
-            diff_val = safe_float(diff)
-            rate_val = safe_float(rate)
-            if rf in ("FALLING", "LOWER_LIMIT") and diff_val > 0:
-                diff_val = -diff_val
-            if rf in ("FALLING", "LOWER_LIMIT") and rate_val > 0:
-                rate_val = -rate_val
-            results.append({
-                "name": name,
-                "price": str(price),
-                "diff": f"{diff_val:+.2f}",
-                "rate": f"{rate_val:+.2f}%",
-                "rate_num": rate_val,
-            })
-        except Exception:
+    for name, urls in targets:
+        parsed = None
+        for url in urls:
+            try:
+                r = requests.get(url, headers=HEADERS, timeout=7)
+                if r.status_code != 200:
+                    continue
+                d = r.json()
+                parsed = _parse_index_json(d)
+                if parsed:
+                    break
+            except Exception:
+                continue
+
+        if parsed:
+            results.append({"name": name, **parsed})
+        else:
+            log(f"[IDX-DBG] '{name}' 수집 실패 -> '-' 표시")
             results.append({
                 "name": name,
                 "price": "-",
@@ -292,6 +326,7 @@ def fetch_indices():
                 "rate": "0.00%",
                 "rate_num": 0.0,
             })
+
     log(f"[IDX-DBG] 최종 지수 개수: {len(results)} / 10 -> {[x['name'] for x in results]}")
     return results
 
@@ -380,7 +415,6 @@ def fetch_themes_and_stocks():
 
 
 def _extract_theme_tokens(t_name: str):
-    """테마명에서 핵심 키워드 추출 (예: '항공/저가 항공사(LCC)' -> ['항공', '저가 항공사', 'LCC'])"""
     cleaned = re.sub(r"\([^)]*\)", " ", t_name)
     parts = [p.strip() for p in re.split(r"[/·,]+", cleaned) if len(p.strip()) >= 2]
     paren_parts = re.findall(r"\(([^)]+)\)", t_name)
@@ -427,7 +461,6 @@ def _append_news_articles(articles, news_list, seen, stock_to_info, theme_tokens
         matched_theme = ""
 
         if not is_noise:
-            # 1) 실제 상장 종목명 매칭 (제목 우선, 3글자 이상 종목명은 본문도 허용)
             for sname, sinfo in stock_to_info.items():
                 if sname in title or (len(sname) >= 3 and sname in summary):
                     matched_picks.append({"name": sname, "code": sinfo["code"]})
@@ -436,7 +469,6 @@ def _append_news_articles(articles, news_list, seen, stock_to_info, theme_tokens
                     if len(matched_picks) >= 3:
                         break
 
-            # 2) 강세 테마명 토큰 매칭
             if not matched_theme:
                 for t_name, tokens in theme_tokens_list:
                     if any(tok in full_txt for tok in tokens):
