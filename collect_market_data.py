@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-GoldStockInfo 자동 데이터 수집 및 장전예측 / 지금뜨는종목 / 종목복기 파이프라인 (v20)
-- 기존 10개 지수 수집 경로 복구 + 원/달러 환율·나스닥 100 선물 다중 폴백 및 indices.json 캐시 유지
-- 강세 테마 전체 구성종목 시세 수집 + 테마/종목 매칭 기반 뉴스 분류
+GoldStockInfo 자동 데이터 수집 및 장전예측 / 지금뜨는종목 / 종목복기 파이프라인 (v21)
+- 해외지수 5개(DOW JONES, NASDAQ, S&P 500, 필라델피아 반도체, VIX) 다중 엔드포인트·HTML 파싱 폴백 추가
+- KOSPI, KOSDAQ, 코스피200 선물, 원/달러 환율, 나스닥 100 선물 + 기존 indices.json 캐시 유지
 """
 
 import os
@@ -231,10 +231,13 @@ def detect_market_session(kiwoom_token: str = None):
     }
 
 
-def _parse_standard_index_json(d: dict):
-    """기존 v16 지수 파서 (국내지수·선물·해외지수 호환)"""
+def _parse_standard_index_json(d):
     if not isinstance(d, dict):
         return None
+    for k in ("result", "data", "basic", "item"):
+        if isinstance(d.get(k), dict):
+            d = d[k]
+            break
     price = (
         d.get("closePrice")
         or d.get("calcPrice")
@@ -269,7 +272,6 @@ def _parse_standard_index_json(d: dict):
 
 
 def _fetch_exchange_usdkrw():
-    """원/달러 환율 조회 (다중 엔드포인트 폴백)"""
     urls = [
         "https://m.stock.naver.com/api/marketindex/exchange/FX_USDKRW",
         "https://m.stock.naver.com/api/marketindex/exchange/FX_USDKRW/basic",
@@ -286,7 +288,7 @@ def _fetch_exchange_usdkrw():
             if parsed and safe_float(parsed.get("price"), 0) > 0:
                 return parsed
             if isinstance(d, dict):
-                for key in ("result", "data", "basic", "exchangeInfo", "info", "list", "items"):
+                for key in ("exchangeInfo", "info", "list", "items"):
                     sub = d.get(key)
                     if isinstance(sub, list) and sub and isinstance(sub[0], dict):
                         p2 = _parse_standard_index_json(sub[0])
@@ -327,7 +329,6 @@ def _fetch_exchange_usdkrw():
 
 
 def _fetch_nasdaq_futures():
-    """나스닥 100 선물 조회 (다중 엔드포인트 폴백)"""
     urls = [
         "https://api.stock.naver.com/futures/NQcv1",
         "https://api.stock.naver.com/futures/NQcv1/basic",
@@ -345,20 +346,71 @@ def _fetch_nasdaq_futures():
             parsed = _parse_standard_index_json(d)
             if parsed and safe_float(parsed.get("price"), 0) > 0:
                 return parsed
-            if isinstance(d, dict):
-                for key in ("result", "data", "basic", "item"):
-                    sub = d.get(key)
-                    if isinstance(sub, dict):
-                        p2 = _parse_standard_index_json(sub)
-                        if p2 and safe_float(p2.get("price"), 0) > 0:
-                            return p2
         except Exception:
             continue
     return None
 
 
+def _fetch_overseas_index_fallback(symbol: str):
+    """해외지수(DJI, IXIC, INX, SOX, VIX) 다중 API 및 네이버 금융 월드지수 HTML 폴백"""
+    sym_clean = symbol.lstrip(".")
+    api_urls = [
+        f"https://m.stock.naver.com/api/index/.{sym_clean}/basic",
+        f"https://m.stock.naver.com/api/index/{sym_clean}/basic",
+        f"https://api.stock.naver.com/index/.{sym_clean}/basic",
+        f"https://api.stock.naver.com/index/{sym_clean}/basic",
+    ]
+    for u in api_urls:
+        try:
+            r = requests.get(u, headers=HEADERS, timeout=7)
+            if r.status_code == 200:
+                parsed = _parse_standard_index_json(r.json())
+                if parsed and parsed.get("price") not in (None, "", "-", "0"):
+                    return parsed
+        except Exception:
+            continue
+
+    # 네이버 금융 월드지수 페이지 HTML 폴백
+    code_map = {
+        "DJI": "SPI@DJI",
+        "IXIC": "NAS@IXIC",
+        "INX": "SPI@SPX",
+        "SOX": "PHIL@SOX",
+        "VIX": "CBOE@VIX",
+    }
+    w_sym = code_map.get(sym_clean)
+    if w_sym:
+        try:
+            r = requests.get(
+                f"https://finance.naver.com/world/sise.naver?symbol={w_sym}",
+                headers=HEADERS,
+                timeout=7,
+            )
+            if r.status_code == 200:
+                soup = BeautifulSoup(r.text, "html.parser")
+                price_el = soup.select_one("#stock_top_price") or soup.select_one("p.no_today em")
+                if price_el:
+                    p_txt = "".join(price_el.find_all(text=True, recursive=True)).strip()
+                    p_num = safe_float(p_txt, 0.0)
+                    if p_num > 0:
+                        diff_el = soup.select_one("p.no_exday em")
+                        d_num = safe_float(diff_el.get_text() if diff_el else 0.0)
+                        if "하락" in r.text and d_num > 0:
+                            d_num = -d_num
+                        rate_val = (d_num / (p_num - d_num) * 100.0) if (p_num - d_num) > 0 else 0.0
+                        return {
+                            "price": f"{p_num:,.2f}",
+                            "diff": f"{d_num:+.2f}",
+                            "rate": f"{rate_val:+.2f}%",
+                            "rate_num": round(rate_val, 2),
+                        }
+        except Exception:
+            pass
+    return None
+
+
 def fetch_indices():
-    """주요 시장 지수 10개 수집 (v16 기본 경로 + 환율/나스닥100선물 폴백 + 기존 indices.json 캐시 유지)"""
+    """주요 시장 지수 10개 수집 (국내3 + 환율·나스닥선물2 + 해외5 + 기존 캐시 유지)"""
     prev_payload = load_json("indices.json", default={}) or {}
     prev_map = {
         x.get("name"): x
@@ -366,19 +418,21 @@ def fetch_indices():
         if isinstance(x, dict) and x.get("name") and x.get("price") not in (None, "", "-", "0")
     }
 
-    standard_targets = [
+    domestic_targets = [
         ("KOSPI", "https://m.stock.naver.com/api/index/KOSPI/basic"),
         ("KOSDAQ", "https://m.stock.naver.com/api/index/KOSDAQ/basic"),
         ("코스피200 선물", "https://m.stock.naver.com/api/index/KPI200/basic"),
-        ("DOW JONES", "https://m.stock.naver.com/api/index/.DJI/basic"),
-        ("NASDAQ", "https://m.stock.naver.com/api/index/.IXIC/basic"),
-        ("S&P 500", "https://m.stock.naver.com/api/index/.INX/basic"),
-        ("필라델피아 반도체", "https://m.stock.naver.com/api/index/.SOX/basic"),
-        ("VIX (공포지수)", "https://m.stock.naver.com/api/index/.VIX/basic"),
+    ]
+    overseas_targets = [
+        ("DOW JONES", ".DJI"),
+        ("NASDAQ", ".IXIC"),
+        ("S&P 500", ".INX"),
+        ("필라델피아 반도체", ".SOX"),
+        ("VIX (공포지수)", ".VIX"),
     ]
 
     fetched_map = {}
-    for name, url in standard_targets:
+    for name, url in domestic_targets:
         try:
             r = requests.get(url, headers=HEADERS, timeout=7)
             if r.status_code == 200:
@@ -395,6 +449,11 @@ def fetch_indices():
     nq_parsed = _fetch_nasdaq_futures()
     if nq_parsed:
         fetched_map["나스닥 100 선물"] = {"name": "나스닥 100 선물", **nq_parsed}
+
+    for name, sym in overseas_targets:
+        ov_parsed = _fetch_overseas_index_fallback(sym)
+        if ov_parsed:
+            fetched_map[name] = {"name": name, **ov_parsed}
 
     order = [
         "KOSPI",
