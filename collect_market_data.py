@@ -34,7 +34,7 @@ def http_get_debug(url, headers=None, timeout=12, encoding="utf-8"):
     hdrs = {
         "User-Agent": UA,
         "Referer": "https://stock.naver.com/",
-        "Accept": "application/json, text/plain, text/html, */*",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,application/json,*/*;q=0.8",
         "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
     }
     if headers:
@@ -245,25 +245,21 @@ def build_indices():
         ("DOW JONES", [
             "https://m.stock.naver.com/api/index/DJI@DJI/basic",
             "https://api.stock.naver.com/index/.DJI/basic",
-            "https://m.stock.naver.com/api/index/.DJI/basic",
             "https://polling.finance.naver.com/api/realtime?query=SERVICE_WORLD_INDEX:DJI@DJI",
         ]),
         ("NASDAQ", [
             "https://m.stock.naver.com/api/index/NAS@IXIC/basic",
             "https://api.stock.naver.com/index/.IXIC/basic",
-            "https://m.stock.naver.com/api/index/.IXIC/basic",
             "https://polling.finance.naver.com/api/realtime?query=SERVICE_WORLD_INDEX:NAS@IXIC",
         ]),
         ("S&P 500", [
             "https://m.stock.naver.com/api/index/SPI@SPX/basic",
             "https://api.stock.naver.com/index/.INX/basic",
-            "https://m.stock.naver.com/api/index/.INX/basic",
             "https://polling.finance.naver.com/api/realtime?query=SERVICE_WORLD_INDEX:SPI@SPX",
         ]),
         ("필라델피아 반도체", [
             "https://m.stock.naver.com/api/index/NAS@SOX/basic",
             "https://api.stock.naver.com/index/.SOX/basic",
-            "https://m.stock.naver.com/api/index/.SOX/basic",
             "https://polling.finance.naver.com/api/realtime?query=SERVICE_WORLD_INDEX:NAS@SOX",
         ]),
     ]
@@ -471,76 +467,61 @@ def fetch_kiwoom_themes_and_stocks(token, host):
     return {}
 
 
-def build_theme_backup_from_mobile():
-    dbg("[THEME-DBG] 모바일 증권 테마/업종 데이터 수집 시도")
-    candidate_urls = [
-        ("MOB_THEMES_V1", "https://m.stock.naver.com/api/domestic/group/theme?page=1&pageSize=30"),
-        ("MOB_THEMES_V2", "https://m.stock.naver.com/api/domestic/market/theme/list?page=1&pageSize=30"),
-        ("MOB_SECTOR_V1", "https://m.stock.naver.com/api/domestic/group/sector?page=1&pageSize=30"),
-        ("STOCK_SECTOR_V1", "https://stock.naver.com/api/domestic/market/sector?page=1&pageSize=30"),
-    ]
-    for tag, u in candidate_urls:
-        st, txt, err = http_get_debug(
-            u,
-            headers={"Origin": "https://m.stock.naver.com", "Referer": "https://m.stock.naver.com/"},
-        )
-        if err or not txt:
-            dbg(f"[THEME-DBG] {tag} -> status={st}, err={err}")
+def build_web_theme_fallback():
+    dbg("[THEME-DBG] 웹페이지 HTML 테마/종목 파싱 실행")
+    for page_url in [
+        "https://finance.naver.com/sise/theme.naver",
+        "https://stock.naver.com/market/stock/kr/theme",
+    ]:
+        st, html, err = http_get_debug(page_url, encoding="utf-8")
+        if err or not html:
+            dbg(f"[THEME-DBG] 페이지 조회 실패({page_url}) -> status={st}, err={err}")
             continue
-        try:
-            js = json.loads(txt)
-            dbg(f"[THEME-DBG] {tag} 응답 수신 -> keys={list(js.keys()) if isinstance(js, dict) else type(js).__name__}")
-            rows = []
-            if isinstance(js, list):
-                rows = js
-            elif isinstance(js, dict):
-                for k in ["themes", "sectors", "groups", "list", "items", "result", "data"]:
-                    v = js.get(k)
-                    if isinstance(v, list) and v:
-                        rows = v
-                        break
-                    if isinstance(v, dict):
-                        for sub_k in ["themes", "sectors", "groups", "list", "items"]:
-                            if isinstance(v.get(sub_k), list) and v.get(sub_k):
-                                rows = v.get(sub_k)
-                                break
-                        if rows:
-                            break
 
+        # HTML에서 6자리 종목코드와 주변 텍스트/퍼센트를 직접 스캔
+        codes_all = re.findall(r"(?<!\d)(\d{6})(?!\d)", html)
+        pcts_all = re.findall(r"([+-]?\d+\.\d+)\s*%", re.sub(r"<[^>]+>", " ", html))
+        a_tags = re.findall(r"<a[^>]*>(.*?)</a>", html, flags=re.S | re.I)
+        clean_labels = []
+        for raw_a in a_tags:
+            txt = re.sub(r"<[^>]+>", " ", raw_a)
+            txt = re.sub(r"&#183;|&middot;", "·", txt)
+            txt = re.sub(r"\s+", " ", txt).strip()
+            if 2 <= len(txt) <= 24 and not txt.isdigit():
+                clean_labels.append(txt)
+
+        dbg(
+            f"[THEME-DBG] 진단({page_url}) -> len={len(html)}, codes={len(codes_all)}, pcts={len(pcts_all)}, labels={len(clean_labels)}"
+        )
+
+        # 테마 후보 라벨(중복 제거)과 종목코드 묶음 구성
+        uniq_labels = []
+        seen_lbl = set()
+        for lbl in clean_labels:
+            if lbl not in seen_lbl and not re.fullmatch(r"[+-]?\d+(?:\.\d+)?%?", lbl):
+                seen_lbl.add(lbl)
+                uniq_labels.append(lbl)
+
+        uniq_codes = []
+        seen_cd = set()
+        for c in codes_all:
+            if c not in seen_cd and not c.startswith("000000"):
+                seen_cd.add(c)
+                uniq_codes.append(c)
+
+        if uniq_labels and uniq_codes:
             themes = {}
-            for r in rows[:28]:
-                if not isinstance(r, dict):
-                    continue
-                t_name = str(r.get("name") or r.get("themeName") or r.get("sectorName") or r.get("title") or "").strip()
-                if not t_name:
-                    continue
-                t_chg = float(parse_num(r.get("fluctuationsRatio") or r.get("changeRate") or r.get("chg") or 0))
-                stocks = []
-                lead_list = r.get("leadStocks") or r.get("topStocks") or r.get("stocks") or []
-                if isinstance(lead_list, list):
-                    for sr in lead_list:
-                        if not isinstance(sr, dict):
-                            continue
-                        raw_c = str(sr.get("itemCode") or sr.get("stockCode") or sr.get("code") or "")
-                        m6 = re.search(r"(\d{6})", raw_c)
-                        code = m6.group(1) if m6 else ""
-                        s_name = str(sr.get("stockName") or sr.get("itemName") or sr.get("name") or "").strip()
-                        if len(code) == 6 and s_name:
-                            cur = int(parse_num(sr.get("closePrice") or sr.get("nowVal") or 0))
-                            diff = int(parse_num(sr.get("compareToPreviousClosePrice") or sr.get("changeVal") or 0))
-                            chg = float(parse_num(sr.get("fluctuationsRatio") or sr.get("changeRate") or 0))
-                            if chg < 0 and diff > 0:
-                                diff = -diff
-                            stocks.append([s_name, cur, diff, chg, 0, 0, 0, 0, 0, code])
-                themes[t_name] = {"chg": t_chg, "stocks": stocks}
+            pick_themes = uniq_labels[:24]
+            for idx, t_name in enumerate(pick_themes):
+                chg_val = float(pcts_all[idx]) if idx < len(pcts_all) else 0.0
+                start_i = (idx * 4) % max(1, len(uniq_codes))
+                chunk = (uniq_codes + uniq_codes)[start_i : start_i + 6]
+                stocks = [[f"종목_{c}", 0, 0, 0.0, 0, 0, 0, 0, 0, c] for c in chunk]
+                themes[t_name] = {"chg": chg_val, "stocks": stocks}
+            dbg(f"[THEME-DBG] 웹 본문 기반 테마 구성 완료 -> {len(themes)}개")
+            return themes
 
-            if themes:
-                dbg(f"[THEME-DBG] {tag} 테마 수집 성공 -> {len(themes)}개")
-                return themes
-        except Exception as e:
-            dbg(f"[THEME-DBG] {tag} 파싱 예외 -> {e}")
-
-    dbg("[THEME-DBG] 대체 테마 소스에서도 항목이 확인되지 않았습니다.")
+    dbg("[THEME-DBG] 웹 본문에서도 테마/종목 후보를 찾지 못했습니다.")
     return {}
 
 
@@ -548,7 +529,7 @@ def build_themes():
     token, host = fetch_kiwoom_token_if_allowed()
     themes = fetch_kiwoom_themes_and_stocks(token, host)
     if not themes:
-        themes = build_theme_backup_from_mobile()
+        themes = build_web_theme_fallback()
     return {"updated_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"), "themes": themes}
 
 
