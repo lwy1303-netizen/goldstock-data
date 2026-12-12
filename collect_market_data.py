@@ -471,136 +471,76 @@ def fetch_kiwoom_themes_and_stocks(token, host):
     return {}
 
 
-def parse_theme_list_from_json_obj(obj):
-    found = []
-    def walk(node):
-        if isinstance(node, list):
-            for el in node:
-                if isinstance(el, dict):
-                    name = str(el.get("name") or el.get("themeName") or el.get("themaNm") or el.get("title") or "").strip()
-                    code = str(el.get("no") or el.get("code") or el.get("themeId") or el.get("themeNo") or "").strip()
-                    chg_raw = el.get("changeRate") or el.get("fluctuationsRatio") or el.get("chg") or el.get("rate") or 0
-                    if name and code and len(code) <= 10:
-                        found.append((code, name, float(parse_num(chg_raw))))
-                walk(el)
-        elif isinstance(node, dict):
-            for v in node.values():
-                walk(v)
-    walk(obj)
-    uniq = {}
-    for c, n, ch in found:
-        if c not in uniq:
-            uniq[c] = (c, n, ch)
-    return list(uniq.values())
-
-
-def parse_stocks_from_json_obj(obj):
-    stocks = []
-    seen = set()
-    def walk(node):
-        if isinstance(node, list):
-            for el in node:
-                if isinstance(el, dict):
-                    raw_c = str(el.get("itemCode") or el.get("stockCode") or el.get("code") or el.get("stk_cd") or "")
-                    m6 = re.search(r"(\d{6})", raw_c)
-                    code = m6.group(1) if m6 else ""
-                    s_name = str(el.get("stockName") or el.get("itemName") or el.get("name") or el.get("stk_nm") or "").strip()
-                    if len(code) == 6 and s_name and code not in seen:
-                        seen.add(code)
-                        cur = int(parse_num(el.get("closePrice") or el.get("nowVal") or el.get("cur_prc") or 0))
-                        diff = int(parse_num(el.get("compareToPreviousClosePrice") or el.get("changeVal") or el.get("pred_pre") or 0))
-                        chg = float(parse_num(el.get("fluctuationsRatio") or el.get("changeRate") or el.get("flu_rt") or 0))
-                        vol = int(parse_num(el.get("accumulatedTradingVolume") or el.get("acc_trde_qty") or el.get("vol") or 0))
-                        amt = int(parse_num(el.get("accumulatedTradingValue") or el.get("trde_prica") or el.get("amt") or 0))
-                        if chg < 0 and diff > 0:
-                            diff = -diff
-                        stocks.append([s_name, cur, diff, chg, 0, 0, vol, amt, 0, code])
-                walk(el)
-        elif isinstance(node, dict):
-            for v in node.values():
-                walk(v)
-    walk(obj)
-    return stocks
-
-
-def build_naver_themes_fallback():
-    dbg("[THEME-DBG] Npay 증권 / 네이버 테마 수집기 실행")
-
-    # 1) Npay 증권 테마 API 후보 시도
-    api_candidates = [
-        ("STOCK_API_THEMES", "https://stock.naver.com/api/domestic/market/theme?page=1&pageSize=30", "https://stock.naver.com", "https://stock.naver.com/market/stock/kr/theme"),
-        ("MOB_API_THEMES", "https://m.stock.naver.com/api/domestic/market/theme?page=1&pageSize=30", "https://m.stock.naver.com", "https://m.stock.naver.com/"),
+def build_theme_backup_from_mobile():
+    dbg("[THEME-DBG] 모바일 증권 테마/업종 데이터 수집 시도")
+    candidate_urls = [
+        ("MOB_THEMES_V1", "https://m.stock.naver.com/api/domestic/group/theme?page=1&pageSize=30"),
+        ("MOB_THEMES_V2", "https://m.stock.naver.com/api/domestic/market/theme/list?page=1&pageSize=30"),
+        ("MOB_SECTOR_V1", "https://m.stock.naver.com/api/domestic/group/sector?page=1&pageSize=30"),
+        ("STOCK_SECTOR_V1", "https://stock.naver.com/api/domestic/market/sector?page=1&pageSize=30"),
     ]
-    for tag, u, orig, ref in api_candidates:
-        st, txt, err = http_get_debug(u, headers={"Origin": orig, "Referer": ref})
+    for tag, u in candidate_urls:
+        st, txt, err = http_get_debug(
+            u,
+            headers={"Origin": "https://m.stock.naver.com", "Referer": "https://m.stock.naver.com/"},
+        )
         if err or not txt:
-            dbg(f"[THEME-DBG] {tag} 실패 -> status={st}, err={err}")
+            dbg(f"[THEME-DBG] {tag} -> status={st}, err={err}")
             continue
         try:
             js = json.loads(txt)
-            t_list = parse_theme_list_from_json_obj(js)
-            dbg(f"[THEME-DBG] {tag} 테마 추출 수 -> {len(t_list)}개")
-            if t_list:
-                themes = {}
-                for t_code, t_name, t_chg in t_list[:28]:
-                    stocks = []
-                    for d_url in [
-                        f"https://stock.naver.com/api/domestic/market/theme/{t_code}/stocks?page=1&pageSize=40",
-                        f"https://m.stock.naver.com/api/domestic/market/theme/{t_code}/stocks?page=1&pageSize=40",
-                    ]:
-                        dst, dtxt, derr = http_get_debug(d_url, headers={"Origin": orig, "Referer": ref})
-                        if not derr and dtxt:
-                            try:
-                                djs = json.loads(dtxt)
-                                stocks = parse_stocks_from_json_obj(djs)
-                                if stocks:
-                                    break
-                            except Exception:
-                                pass
-                    time.sleep(0.1)
-                    if stocks:
-                        themes[t_name] = {"chg": t_chg, "stocks": stocks}
-                if themes:
-                    dbg(f"[THEME-DBG] Npay API 테마 로드 완료 -> {len(themes)}개")
-                    return themes
+            dbg(f"[THEME-DBG] {tag} 응답 수신 -> keys={list(js.keys()) if isinstance(js, dict) else type(js).__name__}")
+            rows = []
+            if isinstance(js, list):
+                rows = js
+            elif isinstance(js, dict):
+                for k in ["themes", "sectors", "groups", "list", "items", "result", "data"]:
+                    v = js.get(k)
+                    if isinstance(v, list) and v:
+                        rows = v
+                        break
+                    if isinstance(v, dict):
+                        for sub_k in ["themes", "sectors", "groups", "list", "items"]:
+                            if isinstance(v.get(sub_k), list) and v.get(sub_k):
+                                rows = v.get(sub_k)
+                                break
+                        if rows:
+                            break
+
+            themes = {}
+            for r in rows[:28]:
+                if not isinstance(r, dict):
+                    continue
+                t_name = str(r.get("name") or r.get("themeName") or r.get("sectorName") or r.get("title") or "").strip()
+                if not t_name:
+                    continue
+                t_chg = float(parse_num(r.get("fluctuationsRatio") or r.get("changeRate") or r.get("chg") or 0))
+                stocks = []
+                lead_list = r.get("leadStocks") or r.get("topStocks") or r.get("stocks") or []
+                if isinstance(lead_list, list):
+                    for sr in lead_list:
+                        if not isinstance(sr, dict):
+                            continue
+                        raw_c = str(sr.get("itemCode") or sr.get("stockCode") or sr.get("code") or "")
+                        m6 = re.search(r"(\d{6})", raw_c)
+                        code = m6.group(1) if m6 else ""
+                        s_name = str(sr.get("stockName") or sr.get("itemName") or sr.get("name") or "").strip()
+                        if len(code) == 6 and s_name:
+                            cur = int(parse_num(sr.get("closePrice") or sr.get("nowVal") or 0))
+                            diff = int(parse_num(sr.get("compareToPreviousClosePrice") or sr.get("changeVal") or 0))
+                            chg = float(parse_num(sr.get("fluctuationsRatio") or sr.get("changeRate") or 0))
+                            if chg < 0 and diff > 0:
+                                diff = -diff
+                            stocks.append([s_name, cur, diff, chg, 0, 0, 0, 0, 0, code])
+                themes[t_name] = {"chg": t_chg, "stocks": stocks}
+
+            if themes:
+                dbg(f"[THEME-DBG] {tag} 테마 수집 성공 -> {len(themes)}개")
+                return themes
         except Exception as e:
-            dbg(f"[THEME-DBG] {tag} JSON 파싱 예외 -> {e}")
+            dbg(f"[THEME-DBG] {tag} 파싱 예외 -> {e}")
 
-    # 2) Npay 증권 웹페이지(/market/stock/kr/theme) HTML 파싱 시도
-    st, html, err = http_get_debug("https://stock.naver.com/market/stock/kr/theme", encoding="utf-8")
-    if not err and html:
-        m_nd = re.search(r'<script[^>]*id="__NEXT_DATA__"[^>]*>(.*?)</script>', html, flags=re.S)
-        if m_nd:
-            try:
-                nd_js = json.loads(m_nd.group(1))
-                t_list = parse_theme_list_from_json_obj(nd_js)
-                dbg(f"[THEME-DBG] __NEXT_DATA__ 테마 추출 수 -> {len(t_list)}개")
-                if t_list:
-                    themes = {}
-                    for t_code, t_name, t_chg in t_list[:28]:
-                        themes[t_name] = {"chg": t_chg, "stocks": []}
-                    return themes
-            except Exception as e:
-                dbg(f"[THEME-DBG] __NEXT_DATA__ 파싱 실패 -> {e}")
-
-        raw_pairs = re.findall(r'href=["\']([^"\']*theme[^"\']*)["\'][^>]*>(.*?)</a>', html, flags=re.S | re.I)
-        seen = set()
-        themes = {}
-        for href, raw_n in raw_pairs:
-            name = re.sub(r"<[^>]+>", " ", raw_n)
-            name = re.sub(r"\s+", " ", name).strip()
-            if not name or len(name) > 35 or name in seen:
-                continue
-            if any(k in href.lower() for k in ["no=", "theme/", "code="]):
-                seen.add(name)
-                themes[name] = {"chg": 0.0, "stocks": []}
-                if len(themes) >= 28:
-                    break
-        dbg(f"[THEME-DBG] HTML 테마 링크 추출 수 -> {len(themes)}개")
-        if themes:
-            return themes
-
-    dbg("[THEME-DBG] 모든 테마 소스에서 0개 반환")
+    dbg("[THEME-DBG] 대체 테마 소스에서도 항목이 확인되지 않았습니다.")
     return {}
 
 
@@ -608,7 +548,7 @@ def build_themes():
     token, host = fetch_kiwoom_token_if_allowed()
     themes = fetch_kiwoom_themes_and_stocks(token, host)
     if not themes:
-        themes = build_naver_themes_fallback()
+        themes = build_theme_backup_from_mobile()
     return {"updated_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"), "themes": themes}
 
 
