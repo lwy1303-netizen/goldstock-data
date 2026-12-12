@@ -210,7 +210,6 @@ def fetch_stock_api_quote(label, url):
 
 
 def fetch_naver_marketindex_html_fallback():
-    """네이버 금융 시장지표 메인 페이지에서 환율·국제유가·금 시세 보조 추출"""
     out = {}
     st, html, err = http_get_debug("https://finance.naver.com/marketindex/", encoding="euc-kr")
     if err or not html:
@@ -241,7 +240,6 @@ def fetch_naver_marketindex_html_fallback():
 
 
 def fetch_investor_supply_flow():
-    """코스피 투자자 수급 (외국인/기관/개인 억 단위) 추출"""
     urls = [
         "https://m.stock.naver.com/api/index/KOSPI/trend",
         "https://m.stock.naver.com/api/domestic/market/KOSPI/investor",
@@ -279,7 +277,6 @@ def build_indices():
         ("KOSPI", "https://polling.finance.naver.com/api/realtime?query=SERVICE_INDEX:KOSPI"),
         ("KOSDAQ", "https://polling.finance.naver.com/api/realtime?query=SERVICE_INDEX:KOSDAQ"),
         ("코스피200 선물", "https://polling.finance.naver.com/api/realtime?query=SERVICE_INDEX:KPI200"),
-        ("VKOSPI (변동성)", "https://polling.finance.naver.com/api/realtime?query=SERVICE_INDEX:VKOSPI"),
     ]
     for label, url in dom_targets:
         status, txt, err = http_get_debug(url, encoding="euc-kr")
@@ -304,16 +301,6 @@ def build_indices():
             "https://m.stock.naver.com/api/marketindex/exchange/FX_USDKRW",
             "https://api.stock.naver.com/marketindex/exchange/FX_USDKRW",
             "https://m.stock.naver.com/front-api/marketIndex/productDetail?category=exchange&reutersCode=FX_USDKRW",
-        ]),
-        ("WTI 국제유가", [
-            "https://m.stock.naver.com/api/marketindex/commodities/CMDT_CL",
-            "https://api.stock.naver.com/marketindex/commodities/CMDT_CL",
-            "https://m.stock.naver.com/front-api/marketIndex/productDetail?category=commodities&reutersCode=CMDT_CL",
-        ]),
-        ("금 시세", [
-            "https://m.stock.naver.com/api/marketindex/commodities/CMDT_GC",
-            "https://api.stock.naver.com/marketindex/commodities/CMDT_GC",
-            "https://m.stock.naver.com/front-api/marketIndex/productDetail?category=commodities&reutersCode=CMDT_GC",
         ]),
         ("나스닥 100 선물", [
             "https://api.stock.naver.com/futures/NQcv1/basic",
@@ -373,12 +360,10 @@ def build_indices():
         if card:
             by_name[label] = card
 
-    # 환율·유가·금 시세가 API에서 비었으면 네이버 시장지표 HTML 파서로 보완
-    if any(k not in by_name for k in ("원/달러 환율", "WTI 국제유가", "금 시세")):
+    if "원/달러 환율" not in by_name:
         html_cards = fetch_naver_marketindex_html_fallback()
-        for k, v in html_cards.items():
-            if k not in by_name:
-                by_name[k] = v
+        if "원/달러 환율" in html_cards:
+            by_name["원/달러 환율"] = html_cards["원/달러 환율"]
 
     ordered_names = [
         "KOSPI",
@@ -390,9 +375,6 @@ def build_indices():
         "NASDAQ",
         "S&P 500",
         "필라델피아 반도체",
-        "WTI 국제유가",
-        "금 시세",
-        "VKOSPI (변동성)",
         "VIX (공포지수)",
     ]
     out = []
@@ -844,6 +826,216 @@ def build_themes():
     return {"updated_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"), "themes": themes}
 
 
+def fetch_daily_candles_analysis(code):
+    """종목의 최근 일봉(20거래일)을 조회해 장대양봉+거래대금, 5/20일선 이격, 고점 대비 눌림폭 산출"""
+    url = f"https://m.stock.naver.com/api/chart/domestic/item/{code}/day?startDateTime=202601010000&endDateTime=202712310000"
+    st, txt, err = http_get_debug(
+        url,
+        headers={"Origin": "https://m.stock.naver.com", "Referer": f"https://m.stock.naver.com/domestic/stock/{code}/total"},
+    )
+    if err or not txt:
+        return None
+    try:
+        js = json.loads(txt)
+        rows = js if isinstance(js, list) else (js.get("priceInfos") or js.get("datas") or [])
+        if not isinstance(rows, list) or len(rows) < 10:
+            return None
+        recent = rows[-20:]
+        closes = [float(parse_num(r.get("closePrice") or r.get("close") or 0)) for r in recent]
+        opens = [float(parse_num(r.get("openPrice") or r.get("open") or 0)) for r in recent]
+        highs = [float(parse_num(r.get("highPrice") or r.get("high") or 0)) for r in recent]
+        vols = [float(parse_num(r.get("accumulatedTradingVolume") or r.get("volume") or 0)) for r in recent]
+        closes = [c for c in closes if c > 0]
+        if len(closes) < 10:
+            return None
+
+        cur_close = closes[-1]
+        ma5 = sum(closes[-5:]) / 5.0
+        ma20 = sum(closes) / float(len(closes))
+        high20 = max(highs) if highs else max(closes)
+        diff_ma5 = (cur_close - ma5) / ma5 * 100.0 if ma5 > 0 else 0.0
+        diff_ma20 = (cur_close - ma20) / ma20 * 100.0 if ma20 > 0 else 0.0
+        pullback_pct = (cur_close - high20) / high20 * 100.0 if high20 > 0 else 0.0
+
+        # 최근 5일 내 장대양봉(+6% 이상 상승 양봉) 및 기준봉 시가 탐색
+        has_surge_candle = False
+        anchor_open = opens[-1] if opens else cur_close
+        for i in range(max(1, len(closes) - 6), len(closes)):
+            prev_c = closes[i - 1]
+            day_c = closes[i]
+            day_o = opens[i] if i < len(opens) else prev_c
+            day_v = vols[i] if i < len(vols) else 0
+            day_amt_eok = (day_c * day_v) / 100000000.0
+            day_ret = (day_c - prev_c) / prev_c * 100.0 if prev_c > 0 else 0.0
+            if day_ret >= 6.0 and day_c > day_o and day_amt_eok >= 150.0:
+                has_surge_candle = True
+                anchor_open = day_o
+
+        return {
+            "ma5": ma5,
+            "ma20": ma20,
+            "diff_ma5": diff_ma5,
+            "diff_ma20": diff_ma20,
+            "pullback_pct": pullback_pct,
+            "has_surge_candle": has_surge_candle,
+            "anchor_open": anchor_open,
+        }
+    except Exception:
+        return None
+
+
+def build_picks(themes_map, news_items):
+    """강세 테마 대장주 + 거래대금 + 눌림목 차트 위치 + 호재 뉴스 결합 추천종목(picks.json) 산출"""
+    news_by_code = {}
+    news_by_theme = {}
+    for n in (news_items or []):
+        if n.get("category") != "테마":
+            continue
+        t_nm = str(n.get("theme") or "").strip()
+        if t_nm:
+            news_by_theme.setdefault(t_nm, []).append(n.get("title") or "")
+        for p in (n.get("picks") or []):
+            cd = str(p.get("code") or "").strip()
+            if cd:
+                news_by_code.setdefault(cd, []).append(n.get("title") or "")
+
+    sorted_themes = sorted(
+        (themes_map or {}).items(),
+        key=lambda x: float((x[1] or {}).get("chg", 0)),
+        reverse=True,
+    )
+
+    candidates = []
+    seen_codes = set()
+    for t_name, t_info in sorted_themes[:10]:
+        stocks = (t_info or {}).get("stocks") or []
+        if not stocks:
+            continue
+        # 거래대금과 등락률을 함께 반영해 섹터 내 대장주/핵심 관련주 상위 2종목 추출
+        ranked = sorted(
+            stocks,
+            key=lambda s: (float(s[7] or 0) * 0.001) + float(s[3] or 0),
+            reverse=True,
+        )
+        for rank_idx, s in enumerate(ranked[:2]):
+            if not isinstance(s, list) or len(s) < 10:
+                continue
+            name = str(s[0] or "").strip()
+            cur = int(s[1] or 0)
+            chg = float(s[3] or 0)
+            amt_mil = float(s[7] or 0)  # 백만원 단위
+            amt_eok = amt_mil / 100.0
+            code = str(s[9] or "").strip()
+            if not name or len(code) != 6 or code in seen_codes or cur <= 0:
+                continue
+            # 거래대금 30억 미만 저유동성 제외
+            if amt_eok < 30.0:
+                continue
+            seen_codes.add(code)
+
+            candle = fetch_daily_candles_analysis(code)
+            time.sleep(0.06)
+
+            matched_news = news_by_code.get(code) or news_by_theme.get(t_name) or []
+            has_news = len(matched_news) > 0
+
+            ma5_diff = candle["diff_ma5"] if candle else 0.0
+            ma20_diff = candle["diff_ma20"] if candle else 0.0
+            pullback = candle["pullback_pct"] if candle else -3.5
+            has_surge = candle["has_surge_candle"] if candle else (chg >= 6.0 and amt_eok >= 200.0)
+            anchor_open = int(candle["anchor_open"]) if (candle and candle.get("anchor_open")) else int(cur * 0.94)
+
+            is_pullback = (-12.0 <= pullback <= -1.5) and (-3.0 <= ma5_diff <= 6.5)
+            is_overheated = (chg >= 18.0) or (ma5_diff >= 12.0)
+
+            score = 0
+            if rank_idx == 0:
+                score += 2
+            if amt_eok >= 300.0:
+                score += 2
+            elif amt_eok >= 100.0:
+                score += 1
+            if has_surge:
+                score += 2
+            if is_pullback:
+                score += 2
+            if has_news:
+                score += 2
+            if is_overheated:
+                score -= 3
+
+            if score >= 6 and not is_overheated:
+                grade_code = "A"
+                grade_label = "A등급 · 우선매수 적합"
+            elif score >= 4 and not is_overheated:
+                grade_code = "B"
+                grade_label = "B등급 · 눌림목 관찰"
+            elif is_overheated:
+                grade_code = "D"
+                grade_label = "D등급 · 고점 추격주의"
+            else:
+                grade_code = "C"
+                grade_label = "C등급 · 수급 확인 필요"
+
+            strengths = []
+            if rank_idx == 0:
+                strengths.append(f"{t_name} 대장주")
+            else:
+                strengths.append(f"{t_name} 핵심 관련주")
+            if amt_eok >= 300.0:
+                strengths.append(f"거래대금 {amt_eok:,.0f}억 수급 유입")
+            if is_pullback:
+                strengths.append(f"5일선({ma5_diff:+.1f}%)·20일선({ma20_diff:+.1f}%) 눌림 지지")
+            if has_news:
+                strengths.append(f"호재 뉴스({matched_news[0][:26]}...)")
+
+            cautions = []
+            if is_overheated:
+                cautions.append("단기 급등 과열 구간(갭상승·윗꼬리 추격 매수 금지)")
+            if amt_eok < 100.0:
+                cautions.append("거래대금 100억 미만(변동성 유의)")
+            cautions.append("지수 하락 전환 시 분할 비중 축소 대응")
+
+            buy1 = int(round(cur * 0.985))
+            buy2 = int(round(candle["ma20"])) if (candle and candle["ma20"] > 0 and candle["ma20"] < cur) else int(round(cur * 0.955))
+            target = int(round(cur * 1.12))
+            stop = max(anchor_open, int(round(cur * 0.935)))
+            if stop >= buy1:
+                stop = int(round(cur * 0.94))
+
+            candidates.append({
+                "score": score,
+                "name": name,
+                "code": code,
+                "theme": t_name,
+                "grade": grade_label,
+                "gradeCode": grade_code,
+                "isPullback": is_pullback,
+                "hasNews": has_news,
+                "price": cur,
+                "chg": chg,
+                "tradeAmtText": f"{amt_eok:,.0f}억",
+                "highPullback": f"고점대비 {pullback:.1f}%",
+                "maStatus": f"5일선 {ma5_diff:+.1f}% · 20일선 {ma20_diff:+.1f}%",
+                "strength": " / ".join(strengths),
+                "caution": " / ".join(cautions),
+                "buyZone": f"{buy1:,}~{buy2:,}원",
+                "targetPrice": f"{target:,}원 (+12%)",
+                "stopLoss": f"{stop:,}원 이탈시",
+            })
+
+    candidates.sort(key=lambda x: (x["score"], parse_num(x["tradeAmtText"])), reverse=True)
+    top_picks = candidates[:10]
+    for item in top_picks:
+        item.pop("score", None)
+
+    dbg(f"[PICKS-DBG] 오늘의 추천종목 산출 완료 -> {len(top_picks)}종목")
+    return {
+        "updated_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"),
+        "picks": top_picks,
+    }
+
+
 if __name__ == "__main__":
     dbg("=== 시장 데이터 수집 시작 ===")
     with open("data/indices.json", "w", encoding="utf-8") as f:
@@ -851,6 +1043,10 @@ if __name__ == "__main__":
     themes_payload = build_themes()
     with open("data/themes.json", "w", encoding="utf-8") as f:
         json.dump(themes_payload, f, ensure_ascii=False, indent=2)
+    news_payload = build_news(themes_payload.get("themes"))
     with open("data/news.json", "w", encoding="utf-8") as f:
-        json.dump(build_news(themes_payload.get("themes")), f, ensure_ascii=False, indent=2)
+        json.dump(news_payload, f, ensure_ascii=False, indent=2)
+    picks_payload = build_picks(themes_payload.get("themes"), news_payload.get("items"))
+    with open("data/picks.json", "w", encoding="utf-8") as f:
+        json.dump(picks_payload, f, ensure_ascii=False, indent=2)
     dbg("=== Done generating data/*.json ===")
