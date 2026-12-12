@@ -130,6 +130,19 @@ def load_existing_indices_map():
         return {}
 
 
+def load_existing_themes_map():
+    path = "data/themes.json"
+    if not os.path.exists(path):
+        return {}
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            js = json.load(f)
+        th = js.get("themes") if isinstance(js, dict) else None
+        return th if isinstance(th, dict) else {}
+    except Exception:
+        return {}
+
+
 def fetch_stock_api_quote(label, url):
     st, txt, err = http_get_debug(
         url,
@@ -498,8 +511,6 @@ def parse_naver_theme_detail_stocks(theme_no):
         if len(tds) < 8:
             continue
 
-        # 네이버 sise_group_detail 표준 컬럼:
-        # [0]종목명 [1]편입사유 [2]현재가 [3]전일비 [4]등락률 [5]매수호가 [6]매도호가 [7]거래량 [8]거래대금 [9]전일거래량
         offset = 1 if len(tds) >= 10 else 0
         cur = int(parse_num(clean_html_text(tds[1 + offset])))
         raw_diff_html = tds[2 + offset]
@@ -521,8 +532,44 @@ def parse_naver_theme_detail_stocks(theme_no):
     return stocks
 
 
+def build_mobile_theme_api_fallback():
+    dbg("[THEME-DBG] 네이버 모바일 테마 API 조회 시도")
+    api_urls = [
+        "https://m.stock.naver.com/api/stocks/theme?page=1&pageSize=30",
+        "https://m.stock.naver.com/api/domestic/market/theme?page=1&pageSize=30",
+    ]
+    for api_url in api_urls:
+        st, txt, err = http_get_debug(
+            api_url,
+            headers={"Origin": "https://m.stock.naver.com", "Referer": "https://m.stock.naver.com/domestic/theme"},
+        )
+        if err or not txt:
+            continue
+        try:
+            js = json.loads(txt)
+            rows = js if isinstance(js, list) else (js.get("themes") or js.get("items") or js.get("groups") or [])
+            if not isinstance(rows, list) or not rows:
+                continue
+            themes = {}
+            for r in rows[:28]:
+                t_name = str(r.get("name") or r.get("themeName") or "").strip()
+                theme_no = str(r.get("no") or r.get("themeNo") or r.get("id") or "").strip()
+                chg_val = float(parse_num(r.get("changeRate") or r.get("fluctuationsRatio") or 0))
+                if not t_name:
+                    continue
+                stocks = parse_naver_theme_detail_stocks(theme_no) if theme_no.isdigit() else []
+                themes[t_name] = {"chg": chg_val, "stocks": stocks}
+                time.sleep(0.1)
+            if themes:
+                dbg(f"[THEME-DBG] 모바일 테마 API 수집 성공 -> {len(themes)}개")
+                return themes
+        except Exception:
+            continue
+    return {}
+
+
 def build_web_theme_fallback():
-    dbg("[THEME-DBG] 네이버 증권 실제 테마 목록(sise_group_detail?type=theme) 파싱 실행")
+    dbg("[THEME-DBG] 네이버 증권 실제 테마 목록 파싱 실행")
     theme_candidates = []
     seen_nos = set()
 
@@ -533,19 +580,23 @@ def build_web_theme_fallback():
             dbg(f"[THEME-DBG] 테마 목록 조회 실패(page={page}) -> status={st}, err={err}")
             continue
 
+        # a 태그의 href 전체에서 sise_group_detail 및 type=theme, no=숫자를 유연하게 추출
         for tr_m in re.finditer(r"<tr[^>]*>(.*?)</tr>", html, flags=re.S | re.I):
             tr_html = tr_m.group(1)
-            link_m = re.search(
-                r'href=["\'][^"\']*sise_group_detail\.naver\?type=theme&(?:amp;)?no=(\d+)["\'][^>]*>(.*?)</a>',
-                tr_html,
-                flags=re.S | re.I,
-            )
-            if not link_m:
+            a_m = re.search(r"<a\b([^>]*)>(.*?)</a>", tr_html, flags=re.S | re.I)
+            if not a_m:
                 continue
-            theme_no = link_m.group(1)
+            attrs = a_m.group(1)
+            if "sise_group_detail" not in attrs or "type=theme" not in attrs:
+                continue
+            no_m = re.search(r"[?&;]no=(\d+)", attrs)
+            if not no_m:
+                continue
+            theme_no = no_m.group(1)
             if theme_no in seen_nos:
                 continue
-            t_name = clean_html_text(link_m.group(2))
+
+            t_name = clean_html_text(a_m.group(2))
             if not t_name:
                 continue
 
@@ -557,10 +608,9 @@ def build_web_theme_fallback():
             theme_candidates.append((t_name, theme_no, chg_val))
 
     if not theme_candidates:
-        dbg("[THEME-DBG] sise_group_detail?type=theme 항목을 찾지 못했습니다.")
-        return {}
+        dbg("[THEME-DBG] PC 테마 HTML에서 후보를 찾지 못해 모바일 API로 전환합니다.")
+        return build_mobile_theme_api_fallback()
 
-    # 등락률 내림차순 정렬 후 상위 28개 테마만 구성종목 시세까지 수집
     theme_candidates.sort(key=lambda x: x[2], reverse=True)
     themes = {}
     for t_name, theme_no, chg_val in theme_candidates[:28]:
@@ -573,10 +623,14 @@ def build_web_theme_fallback():
 
 
 def build_themes():
+    prev_themes = load_existing_themes_map()
     token, host = fetch_kiwoom_token_if_allowed()
     themes = fetch_kiwoom_themes_and_stocks(token, host)
     if not themes:
         themes = build_web_theme_fallback()
+    if not themes and prev_themes:
+        dbg(f"[THEME-DBG] 신규 수집 실패로 기존 themes.json({len(prev_themes)}개)을 보존합니다.")
+        themes = prev_themes
     return {"updated_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"), "themes": themes}
 
 
