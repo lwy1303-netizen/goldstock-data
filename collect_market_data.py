@@ -360,76 +360,93 @@ def fetch_themes_and_stocks():
 
 def fetch_news(last_trade_date: str = None):
     """
-    실시간 증시 뉴스 수집:
-    - 네이버 금융 증시 뉴스(mainnews.naver, news_list.naver)에서 기사 링크 추출
-    - 0건 시 실제 HTML <a> 샘플 href 로그 출력으로 원인 즉시 확인
+    실시간 증시 뉴스 수집 (stock.naver.com/api/domestic/news/list 검증 구조):
+    - 허용 category: MAINNEWS -> '테마', FLASHNEWS / RANKNEWS -> '속보'
+    - 오늘 날짜 우선 조회 후 빈 결과 시 직전 거래일(last_trade_date) 및 날짜 미지정 조회
     """
     news_list = []
     seen = set()
     now_kst = datetime.now(KST)
 
-    html_sources = [
-        ("테마", "https://finance.naver.com/news/mainnews.naver"),
-        ("속보", "https://finance.naver.com/news/news_list.naver?mode=LSS2D&section_id=101&section_id2=258"),
+    date_params = [now_kst.strftime("%Y%m%d")]
+    if last_trade_date:
+        ltd = last_trade_date.replace("-", "")
+        if ltd and ltd not in date_params:
+            date_params.append(ltd)
+    date_params.append("")  # date 미지정 폴백
+
+    api_headers = {
+        "User-Agent": HEADERS["User-Agent"],
+        "Accept": "application/json, text/plain, */*",
+        "Referer": "https://stock.naver.com/",
+        "Accept-Language": "ko-KR,ko;q=0.9",
+    }
+
+    category_map = [
+        ("MAINNEWS", "테마"),
+        ("FLASHNEWS", "속보"),
+        ("RANKNEWS", "속보"),
     ]
 
-    article_url_tokens = (
-        "news_read.naver",
-        "article_id=",
-        "/mnews/article/",
-        "n.news.naver.com",
-        "finance.naver.com/news/news_read",
-    )
-
-    for ui_cat, h_url in html_sources:
-        short_name = h_url.split("/")[-1].split("?")[0]
-        try:
-            resp = requests.get(h_url, headers=HEADERS, timeout=8)
-            raw_bytes = resp.content
+    for d_ymd in date_params:
+        for api_cat, ui_cat in category_map:
+            url = (
+                f"https://stock.naver.com/api/domestic/news/list"
+                f"?category={api_cat}&page=1&pageSize=20"
+                + (f"&date={d_ymd}" if d_ymd else "")
+            )
             try:
-                html_txt = raw_bytes.decode("euc-kr")
-            except Exception:
-                html_txt = raw_bytes.decode("utf-8", errors="ignore")
-
-            soup = BeautifulSoup(html_txt, "html.parser")
-            added = 0
-            sample_hrefs = []
-
-            for a in soup.find_all("a", href=True):
-                href = (a.get("href") or "").strip()
-                title = re.sub(r"\s+", " ", a.get_text(" ", strip=True)).strip()
-                if href and not href.startswith("#") and len(sample_hrefs) < 3:
-                    sample_hrefs.append(f"{href[:45]}({title[:12]})")
-
-                if not title or len(title) < 6 or len(title) > 140 or title in seen:
+                resp = requests.get(url, headers=api_headers, timeout=8)
+                if resp.status_code != 200:
                     continue
-                if not any(tok in href for tok in article_url_tokens):
+                data = resp.json()
+                articles = data.get("articles") if isinstance(data, dict) else []
+                if not isinstance(articles, list) or not articles:
                     continue
 
-                seen.add(title)
-                if href.startswith("/"):
-                    href = "https://finance.naver.com" + href
+                added = 0
+                for art in articles:
+                    if not isinstance(art, dict):
+                        continue
+                    raw_tit = art.get("title") or art.get("tit") or ""
+                    title = BeautifulSoup(str(raw_tit), "html.parser").get_text().strip()
+                    if not title or len(title) < 4 or title in seen:
+                        continue
+                    seen.add(title)
 
-                news_list.append({
-                    "category": ui_cat,
-                    "title": title,
-                    "source": "네이버금융",
-                    "time": now_kst.strftime("%H:%M"),
-                    "url": href,
-                })
-                added += 1
-                if len(news_list) >= 35:
-                    break
+                    oid = str(art.get("officeId") or "").strip()
+                    aid = str(art.get("articleId") or "").strip()
+                    link = (
+                        f"https://n.news.naver.com/mnews/article/{oid}/{aid}"
+                        if oid and aid
+                        else "https://stock.naver.com/news"
+                    )
 
-            if added > 0:
-                log(f"[NEWS-DBG] {ui_cat}({short_name}) HTTP {resp.status_code} -> {added}건 추가 (누적 {len(news_list)}건)")
-            else:
-                log(f"[NEWS-DBG] {ui_cat}({short_name}) HTTP {resp.status_code} -> 0건 | 샘플링크: {sample_hrefs}")
+                    dt_str = str(art.get("datetime") or art.get("dt") or "")
+                    digits = re.sub(r"[^0-9]", "", dt_str)
+                    if len(digits) >= 12:
+                        tm = f"{digits[8:10]}:{digits[10:12]}"
+                    else:
+                        tm = now_kst.strftime("%H:%M")
 
-            if len(news_list) >= 25:
-                break
-        except Exception as e:
-            log(f"[NEWS-DBG] {ui_cat}({short_name}) 예외: {type(e).__name__}: {e}")
+                    news_list.append({
+                        "category": ui_cat,
+                        "title": title,
+                        "source": str(art.get("officeHname") or art.get("officeName") or "네이버증권"),
+                        "time": tm,
+                        "url": link,
+                    })
+                    added += 1
+                    if len(news_list) >= 35:
+                        break
+
+                if added > 0:
+                    log(f"[NEWS-DBG] {api_cat}(date={d_ymd or 'latest'}) -> {added}건 수집 (누적 {len(news_list)}건)")
+            except Exception as e:
+                log(f"[NEWS-DBG] {api_cat} 예외: {type(e).__name__}: {e}")
+
+        if len(news_list) >= 20:
+            break
 
     t_cnt = sum(1 for x in news_list if x["category"] == "테마")
     f_cnt = sum(1 for x in news_list if x["category"] == "속보")
