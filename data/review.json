@@ -1,10 +1,10 @@
 {
-  "updated_at": "2026-12-14 22:24:23",
-  "today_str": "2026-12-14",
+  "updated_at": "2026-12-15 00:21:28",
+  "today_str": "2026-12-15",
   "last_trade_date": "2026-12-14",
-  "is_open_day": true,
-  "is_after_close": true,
-  "status_msg": "실제 개장일(2026-12-14) 15:30 장 마감 기준 종목복기가 확정되었습니다.",
+  "is_open_day": false,
+  "is_after_close": false,
+  "status_msg": "오늘은 휴장일(2026-12-15)입니다. 장이 열리지 않아 신규 복기를 생성하지 않으며, 직전 실제 영업일(2026-12-14) 기준 데이터만 유지합니다.",
   "days": [
     {
       "date": "2026-12-14",
