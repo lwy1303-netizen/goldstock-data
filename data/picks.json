@@ -1,12 +1,12 @@
 {
-  "updated_at": "2026-12-14 20:45:26",
+  "updated_at": "2026-12-14 22:24:23",
   "trade_date": "2026-12-14",
   "is_open_day": true,
   "is_live_session": false,
   "trending_active": false,
   "trending_status_msg": "장 종료 후 대기 중입니다. (장 종료 후 대기 중 (2026-12-14 15:30 정규장 마감 · 익일 개장 시 재가동))",
   "regime_tag": "역풍 · 당일청산 보수대응",
-  "regime_desc": "지수 하락(KOSPI +1.32%) 또는 VIX(23.43) 경계 구간입니다. 비중 50% 축소 · 최대 12개월(240거래일) 일봉·변동성 기반 목표가 적용 · 장 종료 전 당일 100% 청산하세요.",
+  "regime_desc": "지수 하락(KOSPI +1.32%) 또는 VIX(23.69) 경계 구간입니다. 비중 50% 축소 · 최대 12개월(240거래일) 일봉·변동성 기반 목표가 적용 · 장 종료 전 당일 100% 청산하세요.",
   "headwind": true,
   "premarket": [
     {
