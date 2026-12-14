@@ -129,6 +129,95 @@
         "risk": "단기 이격 과열/장대음봉·윗꼬리 부담(추격 금지)"
       }
     ],
-    "reviewed": false
+    "reviewed": true,
+    "summary": {
+      "date": "2026-12-14",
+      "total": 4,
+      "win": 3,
+      "loss": 0,
+      "flat": 0,
+      "avoid": 1,
+      "win_rate": 100.0,
+      "ctx_header": "[CTX:2026-12-14|EOD_EXIT|REGIME:역풍 · 당일청산 보수대응|WIN:3|LOSS:0|FLAT:0|AVOID:1|WINRATE:100.0%]",
+      "briefing": "[CTX:2026-12-14|EOD_EXIT|REGIME:역풍 · 당일청산 보수대응|WIN:3|LOSS:0|FLAT:0|AVOID:1|WINRATE:100.0%] 개선액션: 당일 청산 기준 목표·손절 밴드가 유효함. 대장주 및 20일 거래량 배수 우위 종목 비중 유지 권장.",
+      "items": [
+        {
+          "code": "241520",
+          "name": "DSC인베스트먼트",
+          "theme": "퓨리오사AI",
+          "grade": "C",
+          "ref_price": 6950,
+          "target_pct": 5.7,
+          "stop_pct": 3.9,
+          "open": 7000,
+          "high": 7380,
+          "low": 6830,
+          "close": 7030,
+          "high_pct": 6.19,
+          "low_pct": -1.73,
+          "close_pct": 1.15,
+          "verdict_tag": "TARGET_HIT",
+          "verdict_label": "목표도달 (+5.7%)",
+          "ai_line": "DSC인베스트먼트(241520) [C등급] 기준 6,950원 | 목표 +5.7% / 손절 -3.9% | 실제 고가 7,380원(+6.19%) · 저가 6,830원(-1.73%) · 종가 7,030원(+1.15%) -> [TARGET_HIT]"
+        },
+        {
+          "code": "096250",
+          "name": "와이즈넛",
+          "theme": "퓨리오사AI",
+          "grade": "C",
+          "ref_price": 6850,
+          "target_pct": 6.5,
+          "stop_pct": 4.0,
+          "open": 6560,
+          "high": 7500,
+          "low": 6550,
+          "close": 6750,
+          "high_pct": 9.49,
+          "low_pct": -4.38,
+          "close_pct": -1.46,
+          "verdict_tag": "TARGET_HIT",
+          "verdict_label": "목표도달 (+6.5%)",
+          "ai_line": "와이즈넛(096250) [C등급] 기준 6,850원 | 목표 +6.5% / 손절 -4.0% | 실제 고가 7,500원(+9.49%) · 저가 6,550원(-4.38%) · 종가 6,750원(-1.46%) -> [TARGET_HIT]"
+        },
+        {
+          "code": "298690",
+          "name": "에어부산",
+          "theme": "항공/저가 항공사(LCC)",
+          "grade": "C",
+          "ref_price": 2270,
+          "target_pct": 3.2,
+          "stop_pct": 2.6,
+          "open": 2135,
+          "high": 2485,
+          "low": 2120,
+          "close": 2430,
+          "high_pct": 9.47,
+          "low_pct": -6.61,
+          "close_pct": 7.05,
+          "verdict_tag": "TARGET_HIT",
+          "verdict_label": "목표도달 (+3.2%)",
+          "ai_line": "에어부산(298690) [C등급] 기준 2,270원 | 목표 +3.2% / 손절 -2.6% | 실제 고가 2,485원(+9.47%) · 저가 2,120원(-6.61%) · 종가 2,430원(+7.05%) -> [TARGET_HIT]"
+        },
+        {
+          "code": "089590",
+          "name": "제주항공",
+          "theme": "항공/저가 항공사(LCC)",
+          "grade": "D",
+          "ref_price": 11520,
+          "target_pct": 5.6,
+          "stop_pct": 4.0,
+          "open": 10480,
+          "high": 11650,
+          "low": 10200,
+          "close": 10640,
+          "high_pct": 1.13,
+          "low_pct": -11.46,
+          "close_pct": -7.64,
+          "verdict_tag": "AVOID_OK",
+          "verdict_label": "관망적중 (과열추격 회피)",
+          "ai_line": "제주항공(089590) [D등급] 기준 11,520원 | 목표 +5.6% / 손절 -4.0% | 실제 고가 11,650원(+1.13%) · 저가 10,200원(-11.46%) · 종가 10,640원(-7.64%) -> [AVOID_OK]"
+        }
+      ]
+    }
   }
 }
