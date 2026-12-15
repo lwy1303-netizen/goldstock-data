@@ -1,8 +1,21 @@
 {
-  "updated_at": "2026-12-16 01:02:14",
+  "updated_at": "2026-12-16 02:21:50",
   "items": [
     {
       "id": 1,
+      "category": "속보",
+      "is_theme": true,
+      "theme": "지능형로봇/인공지능(AI)",
+      "stock": "",
+      "picks": [],
+      "title": "美 11월 PPI 전월 대비 0.1% ↓…근원 PPI는 예상치 두 배 상승",
+      "summary": "미국의 11월 생산자물가지수(PPI)가 에너지 가격 급락에 힘입어 하락세로 돌아섰다. 그러나 그동안의 에너지 가격 상승 충격이 운송비와 중간재 가격에 시차를 두고 반영되는 데다 인공지능(AI) 산업의 급성장에 따른 물가 상승 압력도 커지고 있다. 미 연방준비제도(Fed)의 내년 초 추가 금리 인상 가능성에 무게가 실리는 배경이다. 미 노동부는 15일(...",
+      "source": "아시아경제",
+      "time": "01:11",
+      "url": "https://n.news.naver.com/mnews/article/277/0005856910"
+    },
+    {
+      "id": 2,
       "category": "속보",
       "is_theme": true,
       "theme": "NFT(대체불가토큰)",
@@ -20,7 +33,7 @@
       "url": "https://n.news.naver.com/mnews/article/215/0001276350"
     },
     {
-      "id": 2,
+      "id": 3,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -33,7 +46,7 @@
       "url": "https://n.news.naver.com/mnews/article/215/0001276349"
     },
     {
-      "id": 3,
+      "id": 4,
       "category": "속보",
       "is_theme": true,
       "theme": "지능형로봇/인공지능(AI)",
@@ -46,7 +59,7 @@
       "url": "https://n.news.naver.com/mnews/article/005/0001891499"
     },
     {
-      "id": 4,
+      "id": 5,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -59,7 +72,7 @@
       "url": "https://n.news.naver.com/mnews/article/023/0004015580"
     },
     {
-      "id": 5,
+      "id": 6,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -72,7 +85,7 @@
       "url": "https://n.news.naver.com/mnews/article/023/0004015578"
     },
     {
-      "id": 6,
+      "id": 7,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -85,7 +98,7 @@
       "url": "https://n.news.naver.com/mnews/article/023/0004015567"
     },
     {
-      "id": 7,
+      "id": 8,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -98,7 +111,7 @@
       "url": "https://n.news.naver.com/mnews/article/023/0004015562"
     },
     {
-      "id": 8,
+      "id": 9,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -111,7 +124,7 @@
       "url": "https://n.news.naver.com/mnews/article/020/0003770062"
     },
     {
-      "id": 9,
+      "id": 10,
       "category": "속보",
       "is_theme": true,
       "theme": "지능형로봇/인공지능(AI)",
@@ -124,7 +137,7 @@
       "url": "https://n.news.naver.com/mnews/article/020/0003770061"
     },
     {
-      "id": 10,
+      "id": 11,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -137,7 +150,7 @@
       "url": "https://n.news.naver.com/mnews/article/003/0014385600"
     },
     {
-      "id": 11,
+      "id": 12,
       "category": "속보",
       "is_theme": true,
       "theme": "지능형로봇/인공지능(AI)",
@@ -150,7 +163,7 @@
       "url": "https://n.news.naver.com/mnews/article/025/0003572798"
     },
     {
-      "id": 12,
+      "id": 13,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -163,7 +176,7 @@
       "url": "https://n.news.naver.com/mnews/article/277/0005856907"
     },
     {
-      "id": 13,
+      "id": 14,
       "category": "속보",
       "is_theme": true,
       "theme": "로봇(산업용/협동로봇 등)",
@@ -176,7 +189,7 @@
       "url": "https://n.news.naver.com/mnews/article/003/0014385583"
     },
     {
-      "id": 14,
+      "id": 15,
       "category": "속보",
       "is_theme": true,
       "theme": "NFT(대체불가토큰)",
@@ -194,7 +207,7 @@
       "url": "https://n.news.naver.com/mnews/article/003/0014385572"
     },
     {
-      "id": 15,
+      "id": 16,
       "category": "속보",
       "is_theme": true,
       "theme": "STO(토큰증권 발행)",
@@ -207,7 +220,7 @@
       "url": "https://n.news.naver.com/mnews/article/016/0002737451"
     },
     {
-      "id": 16,
+      "id": 17,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -220,7 +233,7 @@
       "url": "https://n.news.naver.com/mnews/article/016/0002737450"
     },
     {
-      "id": 17,
+      "id": 18,
       "category": "속보",
       "is_theme": true,
       "theme": "NFT(대체불가토큰)",
@@ -238,7 +251,7 @@
       "url": "https://n.news.naver.com/mnews/article/021/0002840290"
     },
     {
-      "id": 18,
+      "id": 19,
       "category": "속보",
       "is_theme": true,
       "theme": "NFT(대체불가토큰)",
@@ -260,7 +273,7 @@
       "url": "https://n.news.naver.com/mnews/article/016/0002737427"
     },
     {
-      "id": 19,
+      "id": 20,
       "category": "속보",
       "is_theme": true,
       "theme": "코로나19(치료제/백신 개발 등)",
@@ -271,19 +284,6 @@
       "source": "이데일리",
       "time": "20:13",
       "url": "https://n.news.naver.com/mnews/article/018/0006425939"
-    },
-    {
-      "id": 20,
-      "category": "속보",
-      "is_theme": false,
-      "theme": "",
-      "stock": "",
-      "picks": [],
-      "title": "EWY 분배금에 네고 실종…원·달러 환율 22원 급등 [김혜란의 FX]",
-      "summary": "원·달러 환율이 15일 22원 넘게 급등하며 1340원대로 올라섰다. 미국 기술주 조정에 따른 위험회피 심리와 달러 강세에 외국인의 대규모 국내 주식 매도까지 겹친 가운데 미국 상장 한국 주식 상장지수펀드(ETF)인 아이셰어즈 MSCI 한국 ETF(EWY)의 대규모 분배금 지급과 연말 수출업체의 달러 매도 감소 등 수급 요인까지 환율을 밀어 올렸다는 ...",
-      "source": "서울경제",
-      "time": "19:43",
-      "url": "https://n.news.naver.com/mnews/article/011/0004693178"
     },
     {
       "id": 21,
@@ -375,6 +375,19 @@
       "theme": "",
       "stock": "",
       "picks": [],
+      "title": "EWY 분배금에 네고 실종…원·달러 환율 22원 급등 [김혜란의 FX]",
+      "summary": "원·달러 환율이 15일 22원 넘게 급등하며 1340원대로 올라섰다. 미국 기술주 조정에 따른 위험회피 심리와 달러 강세에 외국인의 대규모 국내 주식 매도까지 겹친 가운데 미국 상장 한국 주식 상장지수펀드(ETF)인 아이셰어즈 MSCI 한국 ETF(EWY)의 대규모 분배금 지급과 연말 수출업체의 달러 매도 감소 등 수급 요인까지 환율을 밀어 올렸다는 ...",
+      "source": "서울경제",
+      "time": "19:43",
+      "url": "https://n.news.naver.com/mnews/article/011/0004693178"
+    },
+    {
+      "id": 28,
+      "category": "속보",
+      "is_theme": false,
+      "theme": "",
+      "stock": "",
+      "picks": [],
       "title": "'현금 세탁하려고?' 바구니에 든 돈다발 뭉치…올해만 체납 세금 3조 2천억 확보",
       "summary": "돈이 없다며 세금은 안 내는데, 세탁 바구니에선 돈다발이 쏟아져 나오고, 집 안엔 명품이 가득합니다. 재산을 아무리 숨겨도 국세청이 집요한 현장 수색으로 찾아내는데요. 올해만 이렇게 확보한 세금이 3조 2천억 원에 달합니다. 홍지호 기자입니다. 【 기자 】 굳게 잠긴 문을 드라이버와 망치로 두드립니다. 쿵 소리와 함께 문이 열린 곳은 양도세 15억 원...",
       "source": "MBN",
@@ -382,7 +395,7 @@
       "url": "https://n.news.naver.com/mnews/article/057/0001982820"
     },
     {
-      "id": 28,
+      "id": 29,
       "category": "속보",
       "is_theme": true,
       "theme": "지능형로봇/인공지능(AI)",
@@ -395,7 +408,7 @@
       "url": "https://n.news.naver.com/mnews/article/215/0001276330"
     },
     {
-      "id": 29,
+      "id": 30,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -408,7 +421,7 @@
       "url": "https://n.news.naver.com/mnews/article/001/0016501190"
     },
     {
-      "id": 30,
+      "id": 31,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -421,7 +434,7 @@
       "url": "https://n.news.naver.com/mnews/article/009/0005778364"
     },
     {
-      "id": 31,
+      "id": 32,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -434,7 +447,7 @@
       "url": "https://n.news.naver.com/mnews/article/421/0009346895"
     },
     {
-      "id": 32,
+      "id": 33,
       "category": "속보",
       "is_theme": true,
       "theme": "전자결제(전자화폐)",
@@ -456,7 +469,7 @@
       "url": "https://n.news.naver.com/mnews/article/018/0006425923"
     },
     {
-      "id": 33,
+      "id": 34,
       "category": "속보",
       "is_theme": true,
       "theme": "NFT(대체불가토큰)",
@@ -474,7 +487,7 @@
       "url": "https://n.news.naver.com/mnews/article/422/0000936575"
     },
     {
-      "id": 34,
+      "id": 35,
       "category": "속보",
       "is_theme": true,
       "theme": "핀테크(FinTech)",
@@ -492,7 +505,7 @@
       "url": "https://n.news.naver.com/mnews/article/016/0002737413"
     },
     {
-      "id": 35,
+      "id": 36,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -503,19 +516,6 @@
       "source": "한국경제TV",
       "time": "23:00",
       "url": "https://n.news.naver.com/mnews/article/215/0001276347"
-    },
-    {
-      "id": 36,
-      "category": "속보",
-      "is_theme": false,
-      "theme": "",
-      "stock": "",
-      "picks": [],
-      "title": "내일 또 오른다…석 달 새 0.56%p '껑충'",
-      "summary": "은행권 변동형 주택담보대출 금리의 기준이 되는 코픽스(COFIX·자금조달비용지수)가 석 달 연속 오르며 2년 11개월 만에 최고치를 기록했다. 이에 따라 시중은행의 변동형 주택담보대출 금리도 일제히 오르면서 차주들의 이자 부담이 한층 커질 전망이다. 15일 은행연합회에 따르면 11월 신규취급액 기준 코픽스는 3.74%로 전월(3.62%)보다 0.12%...",
-      "source": "한국경제TV",
-      "time": "17:50",
-      "url": "https://n.news.naver.com/mnews/article/215/0001276314"
     },
     {
       "id": 37,
@@ -533,20 +533,15 @@
     {
       "id": 38,
       "category": "속보",
-      "is_theme": true,
-      "theme": "유리 기판",
-      "stock": "삼성전기",
-      "picks": [
-        {
-          "name": "삼성전기",
-          "code": "009150"
-        }
-      ],
-      "title": "6개 삼성 계열사에 \"기본급 300% 쏜다\"…이재용, 연말 '통 큰 선물'",
-      "summary": "삼성의 일부 계열사 임직원들이 연말 정기 성과급과 별도로 월 기본급의 300%에 달하는 특별격려금을 받는다. 삼성은 5년 만에 계열사 특별격려금 지급에 나서는 한편 장기 성과에 따른 주식 보상제도도 확대한다. 15일 재계에 따르면 삼성은 오는 24일 삼성전기와 삼성중공업, 삼성E&A, 삼성웰스토리, 호텔신라 레저부문, 삼성서울병원 등 6곳의 임직원에게...",
-      "source": "한국경제TV",
-      "time": "17:28",
-      "url": "https://n.news.naver.com/mnews/article/215/0001276302"
+      "is_theme": false,
+      "theme": "",
+      "stock": "",
+      "picks": [],
+      "title": "삼전닉스 개미들에 전문가 조언…\"억지로 버티기보다 비중 줄여야\"",
+      "summary": "내년 상반기 삼성전자와 SK하이닉스의 실적 증가세가 둔화하면서 주가 변동성이 커질 수 있다는 전문가 전망이 나왔다. 인공지능(AI) 산업의 성장세는 이어지겠지만 반도체 대형주보다 비반도체 업종과 개별 종목 중심의 순환매가 활발해질 가능성이 있다는 분석이다. 김동엽 에스원투자연구소 대표는 14일 유튜브 채널 '경제 원탑'에 출연해 \"AI 산업 자체는 아...",
+      "source": "파이낸셜뉴스",
+      "time": "06:35",
+      "url": "https://n.news.naver.com/mnews/article/014/0005619159"
     },
     {
       "id": 39,
@@ -555,11 +550,11 @@
       "theme": "",
       "stock": "",
       "picks": [],
-      "title": "외국인 또 2.8조 던졌다...코스피, 5000선 간신히 턱걸이",
-      "summary": "코스피가 외국인의 대규모 매도에 2% 넘게 내리며 5000선에 턱걸이했다. 15일 한국거래소에 따르면 코스피는 어제보다 2.36% 내린 5010.04에 장을 마쳤다. 코스피는 0.51% 내린 5,105.12로 출발해 낙폭을 키웠고, 장 중 4899.99까지 밀려 12거래일 만에 5000선을 밑돌기도 했다. 외국인은 2조8029억원을 순매도하며 8거래일...",
-      "source": "비즈워치",
-      "time": "16:22",
-      "url": "https://n.news.naver.com/mnews/article/648/0000053546"
+      "title": "\"돈줄 마른 증시, 경기침체 시그널\" 무서운 경고 나왔다…내년 반등 열쇠는 [주식R]",
+      "summary": "내년 증시 반등 열쇠는 물가 안정과 미국연방준비제도(Fed·연준)의 추가 금리 인상 여부에 달렸다는 보고서가 나왔다. 연준의 긴축 기조로 현금 확보의 중요성이 커졌다는 분석이다. 윤여삼 메리츠증권 연구원은 15일 보고서를 통해 \"현재 미 연준이 제시하는 긴축 경로가 확실하다면 내년에도 투자가 만만치 않을 것\"이라며 \"그나마 유가가 안정되는 점이 긍정적...",
+      "source": "한국경제TV",
+      "time": "10:11",
+      "url": "https://n.news.naver.com/mnews/article/215/0001276237"
     },
     {
       "id": 40,
@@ -581,11 +576,11 @@
       "theme": "",
       "stock": "",
       "picks": [],
-      "title": "주식 2억4000만원 날리고 빚 4400만원…39세 직장인 재기 해법은",
-      "summary": "진민아 인턴 기자 = 주식 투자로 평생 모은 돈 2억4000만원가량을 잃고 빚까지 떠안게 된 39세 직장인의 사연이 공개됐다. 전문가는 손실을 만회하려 다시 투자하기보다 당분간 빚 상환과 저축에 집중해야 한다고 조언했다. 지난 10일 구독자 약 9만명의 '필쌤TV - 김경필의 머니트레이닝'에는 주식 투자로 큰 손실을 본 39세 직장인 A씨의 사연이 소...",
-      "source": "뉴시스",
-      "time": "00:00",
-      "url": "https://n.news.naver.com/mnews/article/003/0014382891"
+      "title": "\"100만원 넘던 금 한 돈이 50만원대로\"…폭락한 금값, 내년 반등할까",
+      "summary": "국내 금값 연초 대비 23% 하락…KRX 금시장 개설 이후 최대 낙폭 세계금협회 \"내년 최대 20% 반등 가능\" 올해 초 한 돈에 100만원을 넘어섰던 금값이 50만원대까지 떨어지면서 내년 반등 가능성에 관심이 쏠리고 있다. 미국의 고금리와 달러 강세, 원화 가치 상승 등이 금값 하락을 부추긴 가운데 증권가에서는 이르면 연말부터 저점을 형성할 수 있다...",
+      "source": "더팩트",
+      "time": "14:03",
+      "url": "https://n.news.naver.com/mnews/article/629/0000561866"
     },
     {
       "id": 42,
@@ -594,14 +589,27 @@
       "theme": "",
       "stock": "",
       "picks": [],
-      "title": "삼전닉스 개미들에 전문가 조언…\"억지로 버티기보다 비중 줄여야\"",
-      "summary": "내년 상반기 삼성전자와 SK하이닉스의 실적 증가세가 둔화하면서 주가 변동성이 커질 수 있다는 전문가 전망이 나왔다. 인공지능(AI) 산업의 성장세는 이어지겠지만 반도체 대형주보다 비반도체 업종과 개별 종목 중심의 순환매가 활발해질 가능성이 있다는 분석이다. 김동엽 에스원투자연구소 대표는 14일 유튜브 채널 '경제 원탑'에 출연해 \"AI 산업 자체는 아...",
-      "source": "파이낸셜뉴스",
-      "time": "06:35",
-      "url": "https://n.news.naver.com/mnews/article/014/0005619159"
+      "title": "외국인 또 2.8조 던졌다...코스피, 5000선 간신히 턱걸이",
+      "summary": "코스피가 외국인의 대규모 매도에 2% 넘게 내리며 5000선에 턱걸이했다. 15일 한국거래소에 따르면 코스피는 어제보다 2.36% 내린 5010.04에 장을 마쳤다. 코스피는 0.51% 내린 5,105.12로 출발해 낙폭을 키웠고, 장 중 4899.99까지 밀려 12거래일 만에 5000선을 밑돌기도 했다. 외국인은 2조8029억원을 순매도하며 8거래일...",
+      "source": "비즈워치",
+      "time": "16:22",
+      "url": "https://n.news.naver.com/mnews/article/648/0000053546"
     },
     {
       "id": 43,
+      "category": "속보",
+      "is_theme": false,
+      "theme": "",
+      "stock": "",
+      "picks": [],
+      "title": "\"비트코인 내년중 양자내성 적용 힘들 것…4만달러 깨져야 바닥\"",
+      "summary": "미국 대형 가상자산 거래소인 비트파이넥스(Bitfinex)는 비트코인 가격이 3만9000달러 근방까지 하락해야 바닥을 형성할 것으로 전망했다. 그 이후 반등해 내년 말이 되더라도 6만~8만5000달러 수준을 회복하는데 그칠 것으로 전망했다. 비트파이넥스는 14일(현지시간) 내놓은 보고서를 통해 이 같이 전망하면서 적어도 2028년까지는 비트코인이 지난...",
+      "source": "이데일리",
+      "time": "08:21",
+      "url": "https://n.news.naver.com/mnews/article/018/0006425395"
+    },
+    {
+      "id": 44,
       "category": "속보",
       "is_theme": true,
       "theme": "지능형로봇/인공지능(AI)",
@@ -614,30 +622,17 @@
       "url": "https://n.news.naver.com/mnews/article/025/0003572692"
     },
     {
-      "id": 44,
-      "category": "속보",
-      "is_theme": true,
-      "theme": "지능형로봇/인공지능(AI)",
-      "stock": "",
-      "picks": [],
-      "title": "'1400조' 역대급 잭팟 터진다…투자고수 90%가 추천한 종목",
-      "summary": "월가에서 인공지능(AI) 개발사 앤트로픽을 분석하는 애널리스트의 90%가 일제히 매수를 추천했다. AI 모델 ‘클로드’를 앞세워 기업용 AI시장을 선점한 데다 오픈AI, 구글 등 경쟁사와의 기술 격차를 더 벌릴 것이란 전망에서다. 주가 상승의 걸림돌로는 대규모 보호예수 해제가 꼽힌다. 다음달 중순까지 현재 유통주식의 78%에 달하는 물량이 시장에 쏟아...",
-      "source": "한국경제",
-      "time": "18:02",
-      "url": "https://n.news.naver.com/mnews/article/015/0005366070"
-    },
-    {
       "id": 45,
       "category": "속보",
       "is_theme": false,
       "theme": "",
       "stock": "",
       "picks": [],
-      "title": "\"100만원 넘던 금 한 돈이 50만원대로\"…폭락한 금값, 내년 반등할까",
-      "summary": "국내 금값 연초 대비 23% 하락…KRX 금시장 개설 이후 최대 낙폭 세계금협회 \"내년 최대 20% 반등 가능\" 올해 초 한 돈에 100만원을 넘어섰던 금값이 50만원대까지 떨어지면서 내년 반등 가능성에 관심이 쏠리고 있다. 미국의 고금리와 달러 강세, 원화 가치 상승 등이 금값 하락을 부추긴 가운데 증권가에서는 이르면 연말부터 저점을 형성할 수 있다...",
-      "source": "더팩트",
-      "time": "14:03",
-      "url": "https://n.news.naver.com/mnews/article/629/0000561866"
+      "title": "\"13억 계좌서 10억이 사라졌다\"…코스피 9300→5000 급락에 멍든 개미들",
+      "summary": "진민아 인턴 기자 = 올해 유례없는 증시 호황에 주식 투자 열풍이 일었던 가운데 잇따른 급락장에 큰 손실을 입은 개인 투자자들의 사연이 공개됐다. 10일 방송된 MBC 시사교양 프로그램 '실화탐사대'에서는 올해 국내 증시의 극심한 변동성과 투자 열풍이 남긴 후유증을 조명했다. 방송에 등장한 주식 투자 7년 차 A씨는 올해 상반기 한때 계좌 잔액이 13...",
+      "source": "뉴시스",
+      "time": "00:00",
+      "url": "https://n.news.naver.com/mnews/article/003/0014385582"
     },
     {
       "id": 46,
@@ -659,24 +654,11 @@
       "theme": "",
       "stock": "",
       "picks": [],
-      "title": "\"비트코인 내년중 양자내성 적용 힘들 것…4만달러 깨져야 바닥\"",
-      "summary": "미국 대형 가상자산 거래소인 비트파이넥스(Bitfinex)는 비트코인 가격이 3만9000달러 근방까지 하락해야 바닥을 형성할 것으로 전망했다. 그 이후 반등해 내년 말이 되더라도 6만~8만5000달러 수준을 회복하는데 그칠 것으로 전망했다. 비트파이넥스는 14일(현지시간) 내놓은 보고서를 통해 이 같이 전망하면서 적어도 2028년까지는 비트코인이 지난...",
-      "source": "이데일리",
-      "time": "08:21",
-      "url": "https://n.news.naver.com/mnews/article/018/0006425395"
-    },
-    {
-      "id": 48,
-      "category": "속보",
-      "is_theme": false,
-      "theme": "",
-      "stock": "",
-      "picks": [],
-      "title": "국민은행, 주담대 3억 제한 해 넘긴다",
-      "summary": "KB국민은행이 올 7월부터 시행한 주택담보대출 3억 원 한도 제한이 해를 넘길 것으로 전망된다. 지난해 5대 시중은행 중 유일하게 가계대출 증가 목표치를 초과해 이듬해 대출 한도가 깎인 전례가 있어 한도 완화에 신중한 모습이다. 우리은행도 신용대출 한도를 1000만 원으로 축소하면서 은행권이 연말을 앞두고 가계대출 관리에 나서고 있다. 15일 금융계에...",
-      "source": "서울경제",
-      "time": "17:52",
-      "url": "https://n.news.naver.com/mnews/article/011/0004693136"
+      "title": "오라클 호실적에 기술주 반등…혼조세[뉴욕증시]",
+      "summary": "15일(현지시간) 미국의 3대 지수는 장 초반 혼조세다. 오라클의 실적 호조에 힘입어 기술주가 반등하면서 나스닥지수가 1% 가까이 상승하고 있다. 다만 미국의 근원 생산자물가지수(PPI) 상승률이 시장 전망치를 웃돌",
+      "source": "아시아경제",
+      "time": "00:00",
+      "url": "https://n.news.naver.com/mnews/article/277/0005856907"
     }
   ]
 }
