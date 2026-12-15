@@ -1,8 +1,60 @@
 {
-  "updated_at": "2026-12-16 03:37:47",
+  "updated_at": "2026-12-16 04:58:41",
   "items": [
     {
       "id": 1,
+      "category": "속보",
+      "is_theme": false,
+      "theme": "",
+      "stock": "",
+      "picks": [],
+      "title": "[단독] \"예타 우회 꼼수 안 된다\"던 박홍근… 본인도 법안 12건 공동발의",
+      "summary": "박홍근 기획예산처 장관이 국회의 예비타당성조사(예타) 우회 입법 관행을 공개적으로 비판했지만, 정작 본인도 국회의원 시절 예타 면제 조항을 담은 법안 12건에 공동발의자로 이름을 올린 것으로 확인됐다. 다른 의원이 대표발의한 법안에 공동발의자로 참여한 것이지만, 원내대표와 국회 예산결산특별위원회 간사·위원장 등을 지낸 4선 중진 정치인으로서 입법 책임...",
+      "source": "한국일보",
+      "time": "04:31",
+      "url": "https://n.news.naver.com/mnews/article/469/0000971663"
+    },
+    {
+      "id": 2,
+      "category": "속보",
+      "is_theme": false,
+      "theme": "",
+      "stock": "",
+      "picks": [],
+      "title": "[단독] '부동산판 금감원' 온다…특사경 50여 명, 28개 법률 위반 수사",
+      "summary": "이재명 대통령이 부동산 투기와의 전면전을 선포한 가운데 부동산 불법행위를 전담할 부동산감독원이 150여 명 규모로 추진되는 것으로 확인됐다. 핵심인 수사 인력은 50여 명 규모로 꾸릴 계획이다. 현재 금융감독원이 운영 중인 특별사법경찰(특사경) 인력(46명)을 웃도는 규모다. 여러 부처에 흩어진 조사·수사 기능을 한데 모은 이른바 '부동산판 금융감독원...",
+      "source": "한국일보",
+      "time": "04:31",
+      "url": "https://n.news.naver.com/mnews/article/469/0000971658"
+    },
+    {
+      "id": 3,
+      "category": "속보",
+      "is_theme": true,
+      "theme": "지능형로봇/인공지능(AI)",
+      "stock": "",
+      "picks": [],
+      "title": "뉴욕 연은 총재 \"내년 추가 긴축 적절\"…AI發 물가 압력 지속",
+      "summary": "존 윌리엄스 미국 뉴욕 연방준비은행(연은) 총재가 인공지능(AI) 산업의 급성장이 지속적인 물가 상승 압력으로 작용하고 있다며 내년 추가 금리 인상 가능성을 시사했다. 관세와 에너지 가격 상승에 따른 물가 충격은 점차 완화되겠지만 AI 공급망의 수급 불균형이 장기화하면서 인플레이션 둔화 속도를 제약할 것이라는 진단이다. 15일(현지시간) CNBC에 따...",
+      "source": "아시아경제",
+      "time": "04:23",
+      "url": "https://n.news.naver.com/mnews/article/277/0005856912"
+    },
+    {
+      "id": 4,
+      "category": "속보",
+      "is_theme": false,
+      "theme": "",
+      "stock": "",
+      "picks": [],
+      "title": "표결중 접속 끊길라… 첫 안건도 '통신장애 대비'로 바꿨다",
+      "summary": "\"전자출석 주주께서는 3시9분까지 질의 또는 의견을 입력해주시기 바랍니다.\" 15일 오후 법무부·한국상장회사협의회(상장협)·한국예탁결제원(예탁원) 주최 '2026 시범 주주총회'는 서울 강남구 건설회관 총회장과 예탁원 전자의결 플랫폼 '이봅'(eVOP)에서 나란히 진행됐다. 가상회사 대한화학 주주로 모인 상장사 임직원 1000여명은 정기주총 안건 심의...",
+      "source": "머니투데이",
+      "time": "04:03",
+      "url": "https://n.news.naver.com/mnews/article/008/0005455860"
+    },
+    {
+      "id": 5,
       "category": "속보",
       "is_theme": true,
       "theme": "지능형로봇/인공지능(AI)",
@@ -15,7 +67,7 @@
       "url": "https://n.news.naver.com/mnews/article/277/0005856910"
     },
     {
-      "id": 2,
+      "id": 6,
       "category": "속보",
       "is_theme": true,
       "theme": "NFT(대체불가토큰)",
@@ -33,7 +85,7 @@
       "url": "https://n.news.naver.com/mnews/article/215/0001276350"
     },
     {
-      "id": 3,
+      "id": 7,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -46,7 +98,7 @@
       "url": "https://n.news.naver.com/mnews/article/215/0001276349"
     },
     {
-      "id": 4,
+      "id": 8,
       "category": "속보",
       "is_theme": true,
       "theme": "지능형로봇/인공지능(AI)",
@@ -59,7 +111,7 @@
       "url": "https://n.news.naver.com/mnews/article/005/0001891499"
     },
     {
-      "id": 5,
+      "id": 9,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -72,7 +124,7 @@
       "url": "https://n.news.naver.com/mnews/article/023/0004015580"
     },
     {
-      "id": 6,
+      "id": 10,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -85,7 +137,7 @@
       "url": "https://n.news.naver.com/mnews/article/023/0004015578"
     },
     {
-      "id": 7,
+      "id": 11,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -98,7 +150,7 @@
       "url": "https://n.news.naver.com/mnews/article/023/0004015567"
     },
     {
-      "id": 8,
+      "id": 12,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -111,7 +163,7 @@
       "url": "https://n.news.naver.com/mnews/article/023/0004015562"
     },
     {
-      "id": 9,
+      "id": 13,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -124,7 +176,7 @@
       "url": "https://n.news.naver.com/mnews/article/020/0003770062"
     },
     {
-      "id": 10,
+      "id": 14,
       "category": "속보",
       "is_theme": true,
       "theme": "지능형로봇/인공지능(AI)",
@@ -137,7 +189,7 @@
       "url": "https://n.news.naver.com/mnews/article/020/0003770061"
     },
     {
-      "id": 11,
+      "id": 15,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -150,7 +202,7 @@
       "url": "https://n.news.naver.com/mnews/article/003/0014385600"
     },
     {
-      "id": 12,
+      "id": 16,
       "category": "속보",
       "is_theme": true,
       "theme": "지능형로봇/인공지능(AI)",
@@ -163,7 +215,7 @@
       "url": "https://n.news.naver.com/mnews/article/025/0003572798"
     },
     {
-      "id": 13,
+      "id": 17,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -176,7 +228,7 @@
       "url": "https://n.news.naver.com/mnews/article/277/0005856907"
     },
     {
-      "id": 14,
+      "id": 18,
       "category": "속보",
       "is_theme": true,
       "theme": "로봇(산업용/협동로봇 등)",
@@ -189,7 +241,7 @@
       "url": "https://n.news.naver.com/mnews/article/003/0014385583"
     },
     {
-      "id": 15,
+      "id": 19,
       "category": "속보",
       "is_theme": true,
       "theme": "NFT(대체불가토큰)",
@@ -207,7 +259,7 @@
       "url": "https://n.news.naver.com/mnews/article/003/0014385572"
     },
     {
-      "id": 16,
+      "id": 20,
       "category": "속보",
       "is_theme": true,
       "theme": "STO(토큰증권 발행)",
@@ -218,72 +270,6 @@
       "source": "헤럴드경제",
       "time": "22:01",
       "url": "https://n.news.naver.com/mnews/article/016/0002737451"
-    },
-    {
-      "id": 17,
-      "category": "속보",
-      "is_theme": false,
-      "theme": "",
-      "stock": "",
-      "picks": [],
-      "title": "에버노스, XRP 5억개 확보…온체인 대출로 사업 확장 추진 [크립토360]",
-      "summary": "엑스알피(XRP)를 전략적으로 비축하는 나스닥 상장사 에버노스홀딩스는 지난달 30일 기준 XRP 보유량이 5억개를 넘어섰다고 15일(현지시간) 밝혔다. 나스닥 상장 이후 약 2500만개의 XRP를 추가 확보한 에버노스는 보유 자산을 활용한 수익 창출에도 나섰다. 에버노스는 지난 10월 리플·크라켄·코인베이스·비트고를 초기 운용 파트너로 선정했으며 최근...",
-      "source": "헤럴드경제",
-      "time": "22:01",
-      "url": "https://n.news.naver.com/mnews/article/016/0002737450"
-    },
-    {
-      "id": 18,
-      "category": "속보",
-      "is_theme": true,
-      "theme": "NFT(대체불가토큰)",
-      "stock": "삼성전자",
-      "picks": [
-        {
-          "name": "삼성전자",
-          "code": "005930"
-        }
-      ],
-      "title": "지금?…맥쿼리 “코스피 5000선 매력적, 삼전 44만·닉스 360만 간다”",
-      "summary": "내년 코스피가 5000~1만 포인트 범위에서 움직일 것이라는 외국계 증권사의 분석이 나왔다. 최근 급락으로 삼성전자와 SK하이닉스 등 대형 반도체주가 과도한 저평가 영역에 진입한 데다, 본격적인 주주환원과 지배구조 개혁이 맞물리며 증시 전반의 재평가를 이끌 것이라는 전망이다. 15일 금융투자업계에 따르면 맥쿼리증권은 최근 발간한 ‘2027년 한국 증시...",
-      "source": "문화일보",
-      "time": "21:31",
-      "url": "https://n.news.naver.com/mnews/article/021/0002840290"
-    },
-    {
-      "id": 19,
-      "category": "속보",
-      "is_theme": true,
-      "theme": "NFT(대체불가토큰)",
-      "stock": "삼성전자",
-      "picks": [
-        {
-          "name": "삼성전자",
-          "code": "005930"
-        },
-        {
-          "name": "SK",
-          "code": "034730"
-        }
-      ],
-      "title": "“이건 정말 심했다” 420만→200만, 105만원까지…널뛰는 SK하이닉스 증권가 목표주가 [투자360]",
-      "summary": "증권사들이 삼성전자와 SK하이닉스의 목표주가를 각각 27만원, 105만원까지 내려 잡았다. 내년에도 사상 최대 실적이 예상되지만 메모리 가격 급등에 따른 수요 위축으로 반도체 호황이 일찍 꺾일 수 있다는 우려 때문이다. SK하이닉스는 현재 주가보다 낮은 목표주가까지 나왔다. 15일 금융정보업체 에프앤가이드에 따르면 최근 한 달(11월15일~12월15일...",
-      "source": "헤럴드경제",
-      "time": "20:40",
-      "url": "https://n.news.naver.com/mnews/article/016/0002737427"
-    },
-    {
-      "id": 20,
-      "category": "속보",
-      "is_theme": true,
-      "theme": "코로나19(치료제/백신 개발 등)",
-      "stock": "",
-      "picks": [],
-      "title": "'동서울터미널 개발' 해법 찾나…'테크노마트 활용안'에 사업 급물살 기대",
-      "summary": "이 기사는 2026년12월15일 18시11분에 마켓인 프리미엄 콘텐츠로 선공개 되었습니다. 서울 광진구 구의동 동서울터미널 현대화사업이 최대 걸림돌이었던 '임시터미널' 문제 해결의 실마리를 찾으면서 다시 급물살을 탈 것으로 기대된다. 주민들이 반대하는 구의공원 지하 임시터미널 설치 계획 대신 테크노마트를 활용하는 방안을 서울시가 논의하고 있어서 사업 ...",
-      "source": "이데일리",
-      "time": "20:13",
-      "url": "https://n.news.naver.com/mnews/article/018/0006425939"
     },
     {
       "id": 21,
@@ -305,6 +291,19 @@
       "theme": "",
       "stock": "",
       "picks": [],
+      "title": "에버노스, XRP 5억개 확보…온체인 대출로 사업 확장 추진 [크립토360]",
+      "summary": "엑스알피(XRP)를 전략적으로 비축하는 나스닥 상장사 에버노스홀딩스는 지난달 30일 기준 XRP 보유량이 5억개를 넘어섰다고 15일(현지시간) 밝혔다. 나스닥 상장 이후 약 2500만개의 XRP를 추가 확보한 에버노스는 보유 자산을 활용한 수익 창출에도 나섰다. 에버노스는 지난 10월 리플·크라켄·코인베이스·비트고를 초기 운용 파트너로 선정했으며 최근...",
+      "source": "헤럴드경제",
+      "time": "22:01",
+      "url": "https://n.news.naver.com/mnews/article/016/0002737450"
+    },
+    {
+      "id": 23,
+      "category": "속보",
+      "is_theme": false,
+      "theme": "",
+      "stock": "",
+      "picks": [],
       "title": "'악명 높은 침체 신호' 가동 직전…'무서운 경고' 나왔다 [분석+]",
       "summary": "증권가(街)에서 '역사상 가장 유명한 경기침체 신호'인 미국채 장·단기 금리차(스프레드)가 역전을 눈앞에 두고 있다며 유동성 조정과 신용 위험으로의 전이에 유의해야 한다는 경고가 나왔다. 윤여삼 메리츠증권 연구원은 15일 \"현재 미 중앙은행(Fed)이 제시하고 있는 긴축 경로가 현실화한다면 내년에도 투자 환경이 만만치 않을 것\"이라며 이같이 말했다. ...",
       "source": "한국경제",
@@ -312,7 +311,7 @@
       "url": "https://n.news.naver.com/mnews/article/015/0005366154"
     },
     {
-      "id": 23,
+      "id": 24,
       "category": "속보",
       "is_theme": true,
       "theme": "지능형로봇/인공지능(AI)",
@@ -325,7 +324,60 @@
       "url": "https://n.news.naver.com/mnews/article/009/0005778381"
     },
     {
-      "id": 24,
+      "id": 25,
+      "category": "속보",
+      "is_theme": true,
+      "theme": "NFT(대체불가토큰)",
+      "stock": "삼성전자",
+      "picks": [
+        {
+          "name": "삼성전자",
+          "code": "005930"
+        }
+      ],
+      "title": "지금?…맥쿼리 “코스피 5000선 매력적, 삼전 44만·닉스 360만 간다”",
+      "summary": "내년 코스피가 5000~1만 포인트 범위에서 움직일 것이라는 외국계 증권사의 분석이 나왔다. 최근 급락으로 삼성전자와 SK하이닉스 등 대형 반도체주가 과도한 저평가 영역에 진입한 데다, 본격적인 주주환원과 지배구조 개혁이 맞물리며 증시 전반의 재평가를 이끌 것이라는 전망이다. 15일 금융투자업계에 따르면 맥쿼리증권은 최근 발간한 ‘2027년 한국 증시...",
+      "source": "문화일보",
+      "time": "21:31",
+      "url": "https://n.news.naver.com/mnews/article/021/0002840290"
+    },
+    {
+      "id": 26,
+      "category": "속보",
+      "is_theme": true,
+      "theme": "NFT(대체불가토큰)",
+      "stock": "삼성전자",
+      "picks": [
+        {
+          "name": "삼성전자",
+          "code": "005930"
+        },
+        {
+          "name": "SK",
+          "code": "034730"
+        }
+      ],
+      "title": "“이건 정말 심했다” 420만→200만, 105만원까지…널뛰는 SK하이닉스 증권가 목표주가 [투자360]",
+      "summary": "증권사들이 삼성전자와 SK하이닉스의 목표주가를 각각 27만원, 105만원까지 내려 잡았다. 내년에도 사상 최대 실적이 예상되지만 메모리 가격 급등에 따른 수요 위축으로 반도체 호황이 일찍 꺾일 수 있다는 우려 때문이다. SK하이닉스는 현재 주가보다 낮은 목표주가까지 나왔다. 15일 금융정보업체 에프앤가이드에 따르면 최근 한 달(11월15일~12월15일...",
+      "source": "헤럴드경제",
+      "time": "20:40",
+      "url": "https://n.news.naver.com/mnews/article/016/0002737427"
+    },
+    {
+      "id": 27,
+      "category": "속보",
+      "is_theme": true,
+      "theme": "코로나19(치료제/백신 개발 등)",
+      "stock": "",
+      "picks": [],
+      "title": "'동서울터미널 개발' 해법 찾나…'테크노마트 활용안'에 사업 급물살 기대",
+      "summary": "이 기사는 2026년12월15일 18시11분에 마켓인 프리미엄 콘텐츠로 선공개 되었습니다. 서울 광진구 구의동 동서울터미널 현대화사업이 최대 걸림돌이었던 '임시터미널' 문제 해결의 실마리를 찾으면서 다시 급물살을 탈 것으로 기대된다. 주민들이 반대하는 구의공원 지하 임시터미널 설치 계획 대신 테크노마트를 활용하는 방안을 서울시가 논의하고 있어서 사업 ...",
+      "source": "이데일리",
+      "time": "20:13",
+      "url": "https://n.news.naver.com/mnews/article/018/0006425939"
+    },
+    {
+      "id": 28,
       "category": "속보",
       "is_theme": true,
       "theme": "NFT(대체불가토큰)",
@@ -343,7 +395,7 @@
       "url": "https://n.news.naver.com/mnews/article/015/0005366139"
     },
     {
-      "id": 25,
+      "id": 29,
       "category": "속보",
       "is_theme": true,
       "theme": "지능형로봇/인공지능(AI)",
@@ -356,7 +408,7 @@
       "url": "https://n.news.naver.com/mnews/article/057/0001982827"
     },
     {
-      "id": 26,
+      "id": 30,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -369,7 +421,7 @@
       "url": "https://n.news.naver.com/mnews/article/057/0001982826"
     },
     {
-      "id": 27,
+      "id": 31,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -382,7 +434,7 @@
       "url": "https://n.news.naver.com/mnews/article/011/0004693178"
     },
     {
-      "id": 28,
+      "id": 32,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -395,7 +447,7 @@
       "url": "https://n.news.naver.com/mnews/article/057/0001982820"
     },
     {
-      "id": 29,
+      "id": 33,
       "category": "속보",
       "is_theme": true,
       "theme": "지능형로봇/인공지능(AI)",
@@ -408,7 +460,7 @@
       "url": "https://n.news.naver.com/mnews/article/215/0001276330"
     },
     {
-      "id": 30,
+      "id": 34,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -421,7 +473,7 @@
       "url": "https://n.news.naver.com/mnews/article/001/0016501190"
     },
     {
-      "id": 31,
+      "id": 35,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -434,7 +486,7 @@
       "url": "https://n.news.naver.com/mnews/article/009/0005778364"
     },
     {
-      "id": 32,
+      "id": 36,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -447,7 +499,7 @@
       "url": "https://n.news.naver.com/mnews/article/421/0009346895"
     },
     {
-      "id": 33,
+      "id": 37,
       "category": "속보",
       "is_theme": true,
       "theme": "전자결제(전자화폐)",
@@ -469,7 +521,7 @@
       "url": "https://n.news.naver.com/mnews/article/018/0006425923"
     },
     {
-      "id": 34,
+      "id": 38,
       "category": "속보",
       "is_theme": true,
       "theme": "NFT(대체불가토큰)",
@@ -487,7 +539,7 @@
       "url": "https://n.news.naver.com/mnews/article/422/0000936575"
     },
     {
-      "id": 35,
+      "id": 39,
       "category": "속보",
       "is_theme": true,
       "theme": "핀테크(FinTech)",
@@ -505,7 +557,7 @@
       "url": "https://n.news.naver.com/mnews/article/016/0002737413"
     },
     {
-      "id": 36,
+      "id": 40,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -518,7 +570,7 @@
       "url": "https://n.news.naver.com/mnews/article/215/0001276347"
     },
     {
-      "id": 37,
+      "id": 41,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -531,7 +583,7 @@
       "url": "https://n.news.naver.com/mnews/article/018/0006425856"
     },
     {
-      "id": 38,
+      "id": 42,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -544,7 +596,7 @@
       "url": "https://n.news.naver.com/mnews/article/014/0005619159"
     },
     {
-      "id": 39,
+      "id": 43,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -557,7 +609,7 @@
       "url": "https://n.news.naver.com/mnews/article/215/0001276237"
     },
     {
-      "id": 40,
+      "id": 44,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -570,7 +622,7 @@
       "url": "https://n.news.naver.com/mnews/article/016/0002737364"
     },
     {
-      "id": 41,
+      "id": 45,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -583,7 +635,7 @@
       "url": "https://n.news.naver.com/mnews/article/629/0000561866"
     },
     {
-      "id": 42,
+      "id": 46,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -596,7 +648,7 @@
       "url": "https://n.news.naver.com/mnews/article/648/0000053546"
     },
     {
-      "id": 43,
+      "id": 47,
       "category": "속보",
       "is_theme": false,
       "theme": "",
@@ -609,7 +661,7 @@
       "url": "https://n.news.naver.com/mnews/article/018/0006425395"
     },
     {
-      "id": 44,
+      "id": 48,
       "category": "속보",
       "is_theme": true,
       "theme": "지능형로봇/인공지능(AI)",
@@ -620,45 +672,6 @@
       "source": "중앙일보",
       "time": "16:13",
       "url": "https://n.news.naver.com/mnews/article/025/0003572692"
-    },
-    {
-      "id": 45,
-      "category": "속보",
-      "is_theme": false,
-      "theme": "",
-      "stock": "",
-      "picks": [],
-      "title": "\"13억 계좌서 10억이 사라졌다\"…코스피 9300→5000 급락에 멍든 개미들",
-      "summary": "진민아 인턴 기자 = 올해 유례없는 증시 호황에 주식 투자 열풍이 일었던 가운데 잇따른 급락장에 큰 손실을 입은 개인 투자자들의 사연이 공개됐다. 10일 방송된 MBC 시사교양 프로그램 '실화탐사대'에서는 올해 국내 증시의 극심한 변동성과 투자 열풍이 남긴 후유증을 조명했다. 방송에 등장한 주식 투자 7년 차 A씨는 올해 상반기 한때 계좌 잔액이 13...",
-      "source": "뉴시스",
-      "time": "00:00",
-      "url": "https://n.news.naver.com/mnews/article/003/0014385582"
-    },
-    {
-      "id": 46,
-      "category": "속보",
-      "is_theme": true,
-      "theme": "로봇(산업용/협동로봇 등)",
-      "stock": "",
-      "picks": [],
-      "title": "하나證 “코스닥, 연말부터 코스피와 수익률 격차 좁힐 것…로봇주 주목”",
-      "summary": "하나증권은 연말부터 코스닥 지수가 코스피 지수와의 수익률 격차를 좁혀 나갈 것으로 15일 전망했다. 최근 증시 급락 과정에서 코스닥 시장의 상대적인 방어력이 확인된 데다 정부의 자본시장 활성화 정책과 로봇 산업 육성책 등이 상승 동력으로 작용할 수 있다는 분석이다. 김두언 하나증권 연구원은 “코스피가 반등을 시도하고 연말부터 코스닥이 수익률 격차를 좁...",
-      "source": "조선비즈",
-      "time": "07:39",
-      "url": "https://n.news.naver.com/mnews/article/366/0001211628"
-    },
-    {
-      "id": 47,
-      "category": "속보",
-      "is_theme": false,
-      "theme": "",
-      "stock": "",
-      "picks": [],
-      "title": "오라클 호실적에 기술주 반등…혼조세[뉴욕증시]",
-      "summary": "15일(현지시간) 미국의 3대 지수는 장 초반 혼조세다. 오라클의 실적 호조에 힘입어 기술주가 반등하면서 나스닥지수가 1% 가까이 상승하고 있다. 다만 미국의 근원 생산자물가지수(PPI) 상승률이 시장 전망치를 웃돌",
-      "source": "아시아경제",
-      "time": "00:00",
-      "url": "https://n.news.naver.com/mnews/article/277/0005856907"
     }
   ]
 }
