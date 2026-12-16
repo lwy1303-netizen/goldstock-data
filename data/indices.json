@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-17 04:30:49",
+  "updated_at": "2026-12-17 04:59:45",
   "items": [
     {
       "name": "KOSPI",
@@ -21,27 +21,27 @@
     },
     {
       "name": "나스닥 100 선물",
-      "price": "26,259.10",
-      "rate": "+2.06%",
-      "rate_num": 2.06
+      "price": "26,281.82",
+      "rate": "+2.15%",
+      "rate_num": 2.15
     },
     {
       "name": "DOW JONES",
-      "price": "47,994.18",
-      "rate": "+0.59%",
-      "rate_num": 0.59
+      "price": "48,024.35",
+      "rate": "+0.65%",
+      "rate_num": 0.65
     },
     {
       "name": "NASDAQ",
-      "price": "23,470.84",
-      "rate": "+1.58%",
-      "rate_num": 1.58
+      "price": "23,489.38",
+      "rate": "+1.66%",
+      "rate_num": 1.66
     },
     {
       "name": "S&P 500",
-      "price": "6,979.18",
-      "rate": "+1.24%",
-      "rate_num": 1.24
+      "price": "6,982.91",
+      "rate": "+1.30%",
+      "rate_num": 1.3
     }
   ]
 }
