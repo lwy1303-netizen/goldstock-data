@@ -1,22 +1,23 @@
 {
-  "2026-12-16": {
-    "date": "2026-12-16",
-    "snapshot": {
-      "action_code": "ACCUMULATE_BUY",
+  "updated_at": "2026-12-16 19:46:20",
+  "items": [
+    {
+      "date": "2026-12-16",
+      "price": 174500,
+      "buy_score": 79,
+      "sell_score": 50,
       "action_badge": "🔵 낮을 때 일부 분할매수 구간",
-      "ref_price": 174400,
-      "buy_score": 82,
-      "sell_score": 32,
-      "buy_1": 166600,
-      "buy_2": 156700,
-      "sell_1": 186200,
-      "sell_2": 210500,
-      "risk_defense_price": 161000,
-      "pos_6m": 4.3,
-      "gap20_pct": -4.99,
-      "supply_summary": "외국인 0주 · 기관 0주 · 프로그램 0주 | 호가 매수/매도비 0.00배",
-      "tf_3m_summary": "3분봉 데이터 대기중(0봉)"
-    },
-    "reviewed": true
-  }
+      "b1": 170100,
+      "b2": 164600,
+      "s1": 183500,
+      "s2": 194500,
+      "defense": 161400,
+      "pos_6m": 4.1,
+      "ma20_gap": -4.93,
+      "frgn_net": -4501618,
+      "orgn_net": 914730,
+      "tf3_summary": "3분봉: 박스 174,100~174,800원(0.4%) | 상방돌파 0회 · 하방이탈 1회",
+      "tf3_bars": 206
+    }
+  ]
 }
