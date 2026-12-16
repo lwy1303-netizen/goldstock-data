@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-16 18:33:39",
+  "updated_at": "2026-12-16 19:16:14",
   "trade_date": "2026-12-16",
   "code": "005930",
   "name": "삼성전자",
@@ -39,7 +39,7 @@
     "low_12m": 99900,
     "pos_12m": 27.3,
     "avg_range20": 4.89,
-    "vol_ratio20": 0.89
+    "vol_ratio20": 0.9
   },
   "supply": {
     "frgn_net": -4501618,
@@ -53,12 +53,12 @@
   "macro": {
     "kospi_rt": 0.59,
     "sox_rt": -0.52,
-    "vix_px": 24.3
+    "vix_px": 24.42
   },
   "intraday_timeframes": {
     "1m": {
       "tf_min": 1,
-      "bar_count": 545,
+      "bar_count": 588,
       "active_box": null,
       "up_breakouts": [
         {
@@ -71,25 +71,17 @@
         }
       ],
       "dn_breakouts": [],
-      "latest_ma_signal": {
-        "idx": 544,
-        "time": "1832",
-        "close": 174800,
-        "type": "TURN",
-        "vol_ratio": 0.05,
-        "is_pullback_rebound": false,
-        "label": "5이평 상향턴 재출발 (174,800원·거래량0.0배)"
-      },
+      "latest_ma_signal": null,
       "pullback_detected": false,
-      "summary": "1분봉: 추세진행중 | 상방돌파 1회 · 하방이탈 0회 | 5이평 상향턴 재출발 (174,800원·거래량0.0배)"
+      "summary": "1분봉: 추세진행중 | 상방돌파 1회 · 하방이탈 0회"
     },
     "3m": {
       "tf_min": 3,
-      "bar_count": 186,
+      "bar_count": 201,
       "active_box": {
-        "low": 174300,
-        "high": 174800,
-        "width_pct": 0.29
+        "low": 174600,
+        "high": 174900,
+        "width_pct": 0.17
       },
       "up_breakouts": [
         {
@@ -104,15 +96,15 @@
       "dn_breakouts": [],
       "latest_ma_signal": null,
       "pullback_detected": true,
-      "summary": "3분봉: 박스 174,300~174,800원(0.3%) | 상방돌파 1회 · 하방이탈 0회"
+      "summary": "3분봉: 박스 174,600~174,900원(0.2%) | 상방돌파 1회 · 하방이탈 0회"
     },
     "5m": {
       "tf_min": 5,
-      "bar_count": 112,
+      "bar_count": 121,
       "active_box": {
-        "low": 174200,
-        "high": 174800,
-        "width_pct": 0.34
+        "low": 174600,
+        "high": 174900,
+        "width_pct": 0.17
       },
       "up_breakouts": [
         {
@@ -127,21 +119,21 @@
       "dn_breakouts": [],
       "latest_ma_signal": null,
       "pullback_detected": false,
-      "summary": "5분봉: 박스 174,200~174,800원(0.3%) | 상방돌파 1회 · 하방이탈 0회"
+      "summary": "5분봉: 박스 174,600~174,900원(0.2%) | 상방돌파 1회 · 하방이탈 0회"
     },
     "10m": {
       "tf_min": 10,
-      "bar_count": 57,
+      "bar_count": 61,
       "active_box": {
-        "low": 173900,
-        "high": 174800,
-        "width_pct": 0.52
+        "low": 174300,
+        "high": 174900,
+        "width_pct": 0.34
       },
       "up_breakouts": [],
       "dn_breakouts": [],
       "latest_ma_signal": null,
-      "pullback_detected": true,
-      "summary": "10분봉: 박스 173,900~174,800원(0.5%) | 상방돌파 0회 · 하방이탈 0회"
+      "pullback_detected": false,
+      "summary": "10분봉: 박스 174,300~174,900원(0.3%) | 상방돌파 0회 · 하방이탈 0회"
     }
   },
   "buy_levels": [
@@ -208,7 +200,8 @@
   "catalysts": [
     "[DART 12/15] 임원ㆍ주요주주특정증권등소유상황보고서",
     "[DART 12/09] 최대주주등소유주식변동신고서",
-    "[DART 12/09] 타법인주식및출자증권취득결정"
+    "[DART 12/09] 타법인주식및출자증권취득결정",
+    "[뉴스] [기획] AI칩 이젠 ‘1년 외상’… 엔비디아, 콧대 꺾고 우군 확보 나섰..."
   ],
   "dart_disclosures": [
     {
