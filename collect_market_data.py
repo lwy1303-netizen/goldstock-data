@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-GoldStockInfo 삼성전자(005930) 단일 집중 · 무IP 공개API · 1년치 누적 · 장기 스윙 · 분할 매수/매도 수집기 (v28)
-- 고정 IP 등록이 필요한 키움 REST API 완전 제거 (GitHub Actions 유동 IP 환경 100% 호환)
-- 공개 API 구성:
-  1) 네이버 금융 일봉 API (siseJson.naver) : 오늘 기준 이전 최소 1년치 삼성전자 일봉 백필 + 일별 증분 누적
-  2) 네이버 증권 실시간/분봉 API (m.stock.naver.com / fchart) : 당일 1분봉 집계 -> 1/3/5/10분봉 박스권·돌파·눌림목 분석
-  3) 네이버 증권 투자자별 매매동향 & 호가 API : 외국인·기관 순매수 및 매수/매도 호가잔량 수집
-  4) DART 전자공시 API : 최근 14일 삼성전자 주요 공시 수집
-- 장기 스윙 그리드 엔진(data/samsung_swing.json): 며칠~수개월 보유 관점 1~4차 분할 매수 및 일부 분할 매도 구간 산출
-- 예측 실패 시 AI 공유용 복기 멘트 자동 생성(data/review.json & data/samsung_swing_history.json)
+삼성전자(005930) 전용 1년치 누적 · 장기 스윙 · 현실적 분할 매수/매도 수집기 (v29 무IP 공개API판)
+- 고정 IP 등록이 필수인 키움 REST API 완전 제거 (GitHub Actions 유동 IP 환경 100% 호환)
+- 네이버 금융 일봉(1년치 백필 & 증분 누적) + 장중 1분봉(1/3/5/10분봉 변환) + 투자자 수급 + 주요 지수/환율
+- DART 전자공시 API + 삼성전자/거시 핵심 속보 수집
+- v29 개선사항:
+  1) 비현실적이던 1년 고저점(-25% / +99%) 기반 그리드를 최근 1·3개월 지지·저항 + 20/60/120일선 + ATR 기반 현실적 4단계 분할 매수/매도선으로 재설계
+  2) 동일 거래일 스냅샷 갱신 시 초기 0값(수급/분봉 미수집 상태)이 남지 않고 최신 수급·분봉 데이터로 덮어쓰기 업데이트
+  3) 삼성전자·반도체·거시 경제 중심 뉴스 필터 정밀화
 """
 
+import json
 import os
 import re
-import json
+import time
+import urllib.parse
 from datetime import datetime, timedelta, timezone
 import requests
 from bs4 import BeautifulSoup
@@ -23,70 +24,25 @@ KST = timezone(timedelta(hours=9))
 DATA_DIR = "data"
 os.makedirs(DATA_DIR, exist_ok=True)
 
-# 환경변수 우선 + 미설정 시 기본 폴백 키 적용 (IP 제한 없는 DART 키만 유지)
-DEFAULT_DART_API_KEY = "847518aa4784782380d7810de3c6809a0adaca84"
-
-TARGET_CODE = "005930"
-TARGET_NAME = "삼성전자"
-TARGET_CORP_CODE = "00126380"  # DART 고유번호 (삼성전자)
+STOCK_CODE = "005930"
+STOCK_NAME = "삼성전자"
+DART_API_KEY = os.environ.get("DART_API_KEY", "").strip()
 
 HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/131.0.0.0 Safari/537.36"
-    ),
-    "Referer": "https://finance.naver.com/",
-    "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Referer": "https://finance.naver.com/"
 }
 
-MOBILE_API_HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
-        "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
-    ),
-    "Accept": "application/json, text/plain, */*",
-    "Referer": "https://m.stock.naver.com/domestic/stock/005930/total",
-    "Accept-Language": "ko-KR,ko;q=0.9",
-}
 
-POSITIVE_CATALYST_KW = [
-    "수주", "공급계약", "계약 체결", "독점", "최초 개발", "상용화", "승인", "HBM",
-    "파운드리", "양산", "흑자전환", "사상 최대", "어닝 서프라이즈", "대규모 투자",
-    "합작", "MOU", "국책과제", "특허", "수출", "지분 확보", "자사주", "배당", "AI칩"
-]
-
-SAMSUNG_FOCUS_KW = [
-    "삼성전자", "삼전", "005930", "HBM", "D램", "낸드", "파운드리", "반도체",
-    "이재용", "갤럭시", "AI칩", "메모리", "코스피", "외국인"
-]
-
-BACKFILL_CALENDAR_DAYS = 380  # 오늘 기준 최소 1년치(약 250~260거래일) 확보용 달력 일수
-
-# 차트도우미 25 분석 파라미터 이식
-ANALYSIS_TIMEFRAMES = (1, 3, 5, 10)
-DEFAULT_BREAKOUT_MIN_PCT = 0.6
-DEFAULT_VOL_MULT_MIN = 1.5
-SCALPING_HOLD_BARS = 2
-PULLBACK_LOOKBACK_BARS = 36
-PULLBACK_MIN_DROP_PCT = 1.00
-PULLBACK_MAX_DROP_PCT = 5.50
-PULLBACK_MIN_BASE_BARS = 2
+def now_kst():
+    return datetime.now(KST)
 
 
-def log(msg: str):
-    now = datetime.now(KST).strftime("%H:%M:%S")
-    print(f"[{now}] {msg}", flush=True)
+def log(msg):
+    print(f"[{now_kst().strftime('%H:%M:%S')}] {msg}", flush=True)
 
 
-def save_json(filename: str, payload):
-    path = os.path.join(DATA_DIR, filename)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False, indent=2)
-
-
-def load_json(filename: str, default=None):
-    path = os.path.join(DATA_DIR, filename)
+def load_json(path, default):
     if not os.path.exists(path):
         return default
     try:
@@ -96,1596 +52,732 @@ def load_json(filename: str, default=None):
         return default
 
 
-def safe_float(val, default=0.0):
-    if val is None:
-        return default
-    if isinstance(val, (int, float)):
-        return float(val)
-    s = re.sub(r"[^0-9.\-]", "", str(val))
-    try:
-        return float(s) if s not in ("", "-", ".", "-.") else default
-    except Exception:
-        return default
+def save_json(path, data):
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
 
 
-def safe_int(val, default=0):
-    return int(round(safe_float(val, float(default))))
+def round_krx_tick(price):
+    p = int(round(float(price)))
+    if p < 2000:
+        return p
+    if p < 5000:
+        return (p // 5) * 5
+    if p < 20000:
+        return (p // 10) * 10
+    if p < 50000:
+        return (p // 50) * 50
+    if p < 200000:
+        return (p // 100) * 100
+    if p < 500000:
+        return (p // 500) * 500
+    return (p // 1000) * 1000
 
 
-def format_signed_qty(val):
-    v = int(round(float(val or 0.0)))
-    return f"+{v:,}" if v > 0 else f"{v:,}"
+def fetch_samsung_daily_1y():
+    """네이버 금융 siseJson으로 약 400일치 일봉을 받아 기존 1년 누적 파일과 병합"""
+    hist_path = os.path.join(DATA_DIR, "samsung_daily_1y.json")
+    old_data = load_json(hist_path, {"code": STOCK_CODE, "name": STOCK_NAME, "items": []})
+    bar_map = {}
+    for b in old_data.get("items", []):
+        if b.get("date"):
+            bar_map[b["date"]] = b
 
-
-def _fetch_naver_daily_range(code: str, start_ymd: str, end_ymd: str):
-    """IP 제한 없는 네이버 일봉 시세 API로 지정 기간(start_ymd ~ end_ymd) 전체 일봉 조회"""
-    try:
-        url = (
-            f"https://api.finance.naver.com/siseJson.naver?symbol={code}"
-            f"&requestType=1&startTime={start_ymd}&endTime={end_ymd}&timeframe=day"
-        )
-        resp = requests.get(url, headers=HEADERS, timeout=10)
-        lines = [ln.strip() for ln in resp.text.splitlines() if ln.strip().startswith('["20')]
-        candles = []
-        for ln in lines:
-            parts = [p.strip().strip('"').strip("'") for p in ln.strip("[]").split(",")]
-            if len(parts) >= 6 and len(parts[0]) == 8:
-                d = parts[0]
-                dt_fmt = f"{d[:4]}-{d[4:6]}-{d[6:8]}"
-                o = safe_int(parts[1])
-                h = safe_int(parts[2])
-                l = safe_int(parts[3])
-                c = safe_int(parts[4])
-                v = safe_int(parts[5])
-                amt_eok = int(round((c * v) / 100_000_000)) if (c > 0 and v > 0) else 0
-                if c > 0:
-                    candles.append({
-                        "date": dt_fmt, "open": o, "high": h, "low": l,
-                        "close": c, "volume": v, "amount_eok": amt_eok
-                    })
-        candles.sort(key=lambda x: x["date"])
-        return candles
-    except Exception:
-        return []
-
-
-def sync_samsung_1y_daily_history():
-    """오늘 기준 이전 최소 1년치(약 250~260거래일) 삼성전자 일봉 확보 및 영구 누적 저장"""
-    now = datetime.now(KST)
-    today_ymd = now.strftime("%Y%m%d")
-    one_year_ago_dt = now - timedelta(days=BACKFILL_CALENDAR_DAYS)
-    one_year_ago_ymd = one_year_ago_dt.strftime("%Y%m%d")
-    one_year_ago_fmt = one_year_ago_dt.strftime("%Y-%m-%d")
-
-    stored = load_json("samsung_daily_1y.json", default={}) or {}
-    existing_items = stored.get("items") if isinstance(stored.get("items"), list) else []
-    by_date = {
-        x["date"]: x for x in existing_items
-        if isinstance(x, dict) and x.get("date") and safe_int(x.get("close")) > 0
-    }
-
-    need_full_backfill = (len(by_date) < 220) or (min(by_date.keys()) > (now - timedelta(days=355)).strftime("%Y-%m-%d"))
-
-    if need_full_backfill:
-        log(f"[1Y-BACKFILL] 삼성전자(005930) 이전 1년치({one_year_ago_fmt}~) 일봉 초기 백필 시작")
-        for row in _fetch_naver_daily_range(TARGET_CODE, one_year_ago_ymd, today_ymd):
-            by_date[row["date"]] = row
-    else:
-        recent_start_ymd = (now - timedelta(days=20)).strftime("%Y%m%d")
-        for row in _fetch_naver_daily_range(TARGET_CODE, recent_start_ymd, today_ymd):
-            by_date[row["date"]] = row
-
-    ordered_all = sorted(by_date.values(), key=lambda x: x["date"])
-    if ordered_all:
-        save_json("samsung_daily_1y.json", {
-            "updated_at": now.strftime("%Y-%m-%d %H:%M:%S"),
-            "code": TARGET_CODE,
-            "name": TARGET_NAME,
-            "start_date": ordered_all[0]["date"],
-            "end_date": ordered_all[-1]["date"],
-            "total_days": len(ordered_all),
-            "items": ordered_all,
-        })
-        log(f"[1Y-SYNC] 삼성전자 일봉 누적 완료 -> {len(ordered_all)}거래일 ({ordered_all[0]['date']} ~ {ordered_all[-1]['date']})")
-    return ordered_all
-
-
-def _fetch_naver_index_history_range(symbol: str, start_ymd: str, end_ymd: str):
-    try:
-        url = (
-            f"https://api.finance.naver.com/siseJson.naver?symbol={symbol}"
-            f"&requestType=1&startTime={start_ymd}&endTime={end_ymd}&timeframe=day"
-        )
-        resp = requests.get(url, headers=HEADERS, timeout=10)
-        lines = [ln.strip() for ln in resp.text.splitlines() if ln.strip().startswith('["20')]
-        out = {}
-        for ln in lines:
-            parts = [p.strip().strip('"').strip("'") for p in ln.strip("[]").split(",")]
-            if len(parts) >= 5 and len(parts[0]) == 8:
-                d = parts[0]
-                dt_fmt = f"{d[:4]}-{d[4:6]}-{d[6:8]}"
-                c = round(safe_float(parts[4]), 2)
-                if c > 0:
-                    out[dt_fmt] = c
-        return out
-    except Exception:
-        return {}
-
-
-def _fetch_naver_world_or_fx_history(api_url_tmpl: str, pages: int = 14):
-    out = {}
-    for pg in range(1, pages + 1):
-        try:
-            resp = requests.get(api_url_tmpl.format(page=pg), headers=HEADERS, timeout=7)
-            if resp.status_code != 200:
-                break
-            data = resp.json()
-            rows = data if isinstance(data, list) else (data.get("items") or data.get("result") or data.get("list") or [])
-            if not rows:
-                break
-            for r in rows:
-                if not isinstance(r, dict):
-                    continue
-                raw_dt = re.sub(r"[^0-9]", "", str(r.get("localTradedAt") or r.get("tradedAt") or r.get("dt") or ""))
-                if len(raw_dt) >= 8:
-                    dt_fmt = f"{raw_dt[:4]}-{raw_dt[4:6]}-{raw_dt[6:8]}"
-                else:
-                    continue
-                px = safe_float(r.get("closePrice") or r.get("calcPrice") or r.get("nowVal") or 0.0)
-                if px > 0:
-                    out[dt_fmt] = round(px, 2)
-        except Exception:
-            break
-    return out
-
-
-def sync_market_1y_history(latest_indices: list):
-    """오늘 기준 이전 최소 1년치 주요 시장 지수·환율·반도체 시황 확보 및 날짜별 누적 저장"""
-    now = datetime.now(KST)
-    today_str = now.strftime("%Y-%m-%d")
-    today_ymd = now.strftime("%Y%m%d")
-    start_ymd = (now - timedelta(days=BACKFILL_CALENDAR_DAYS)).strftime("%Y%m%d")
-
-    stored = load_json("market_history_1y.json", default={}) or {}
-    daily_map = stored.get("daily") if isinstance(stored.get("daily"), dict) else {}
-
-    need_backfill = len(daily_map) < 200
-    pages_to_fetch = 14 if need_backfill else 2
-    range_start = start_ymd if need_backfill else (now - timedelta(days=20)).strftime("%Y%m%d")
-
-    series_sources = {
-        "KOSPI": _fetch_naver_index_history_range("KOSPI", range_start, today_ymd),
-        "KOSDAQ": _fetch_naver_index_history_range("KOSDAQ", range_start, today_ymd),
-        "원/달러 환율": _fetch_naver_world_or_fx_history(
-            "https://m.stock.naver.com/front-api/marketIndex/prices?category=exchange&reutersCode=FX_USDKRW&page={page}&pageSize=20",
-            pages=pages_to_fetch,
-        ),
-        "필라델피아 반도체": _fetch_naver_world_or_fx_history(
-            "https://api.stock.naver.com/index/.SOX/price?page={page}&pageSize=20",
-            pages=pages_to_fetch,
-        ),
-        "NASDAQ": _fetch_naver_world_or_fx_history(
-            "https://api.stock.naver.com/index/.IXIC/price?page={page}&pageSize=20",
-            pages=pages_to_fetch,
-        ),
-        "S&P 500": _fetch_naver_world_or_fx_history(
-            "https://api.stock.naver.com/index/.INX/price?page={page}&pageSize=20",
-            pages=pages_to_fetch,
-        ),
-        "VIX (공포지수)": _fetch_naver_world_or_fx_history(
-            "https://api.stock.naver.com/index/.VIX/price?page={page}&pageSize=20",
-            pages=pages_to_fetch,
-        ),
-    }
-
-    for idx_name, dt_dict in series_sources.items():
-        for dt_fmt, val in dt_dict.items():
-            if dt_fmt not in daily_map or not isinstance(daily_map[dt_fmt], dict):
-                daily_map[dt_fmt] = {}
-            daily_map[dt_fmt][idx_name] = val
-
-    if latest_indices:
-        if today_str not in daily_map or not isinstance(daily_map[today_str], dict):
-            daily_map[today_str] = {}
-        for item in latest_indices:
-            nm = item.get("name")
-            px = safe_float(item.get("price"), 0.0)
-            if nm and px > 0:
-                daily_map[today_str][nm] = round(px, 2)
-
-    sorted_dates = sorted(daily_map.keys())
-    ordered_daily = {d: daily_map[d] for d in sorted_dates}
-    items_list = [{"date": d, **ordered_daily[d]} for d in sorted_dates]
-
-    payload = {
-        "updated_at": now.strftime("%Y-%m-%d %H:%M:%S"),
-        "start_date": sorted_dates[0] if sorted_dates else today_str,
-        "end_date": sorted_dates[-1] if sorted_dates else today_str,
-        "total_days": len(sorted_dates),
-        "daily": ordered_daily,
-        "items": items_list,
-    }
-    save_json("market_history_1y.json", payload)
-    log(f"[MKT-1Y-SYNC] 시장 시황 히스토리 누적 완료 -> {len(sorted_dates)}일 ({payload['start_date']} ~ {payload['end_date']})")
-    return payload
-
-
-# ==============================================================================
-# IP 등록 불필요 네이버 증권 분봉 · 실시간 시세 · 호가잔량 · 외국인/기관 수급 수집
-# ==============================================================================
-def fetch_samsung_1m_candles_naver(target_ymd: str):
-    """
-    IP 등록 없는 네이버 증권 분봉 API(fchart / mobile chart)로 삼성전자 당일 1분봉 수집
-    1순위: fchart.stock.naver.com/sise.nhn?symbol=005930&timeframe=minute&count=420&requestType=0
-    2순위: m.stock.naver.com/api/chart/domestic/item/005930/minute
-    """
-    parsed = []
-
-    # 1순위: 네이버 fchart XML 분봉 (1분 단위 최대 420봉 = 장 전체)
-    try:
-        url_xml = (
-            f"https://fchart.stock.naver.com/sise.nhn"
-            f"?symbol={TARGET_CODE}&timeframe=minute&count=420&requestType=0"
-        )
-        resp = requests.get(url_xml, headers=HEADERS, timeout=8)
-        if resp.status_code == 200 and "<item " in resp.text:
-            soup = BeautifulSoup(resp.text, "xml")
-            items = soup.find_all("item")
-            if not items:
-                soup = BeautifulSoup(resp.text, "html.parser")
-                items = soup.find_all("item")
-            for it in items:
-                raw_data = str(it.get("data") or "").strip()
-                parts = raw_data.split("|")
-                if len(parts) < 6:
-                    continue
-                dt_digits = re.sub(r"[^0-9]", "", parts[0])
-                if len(dt_digits) >= 12:
-                    d_part = dt_digits[:8]
-                    t_part = dt_digits[8:14].ljust(6, "0")
-                else:
-                    continue
-                if d_part != target_ymd:
-                    continue
-                o = abs(safe_float(parts[1]))
-                h = abs(safe_float(parts[2]))
-                l = abs(safe_float(parts[3]))
-                c = abs(safe_float(parts[4]))
-                v = abs(safe_float(parts[5]))
-                if c > 0:
-                    parsed.append({
-                        "dt": f"{d_part}{t_part}",
-                        "date": d_part,
-                        "time": t_part,
-                        "open": o or c,
-                        "high": h or c,
-                        "low": l or c,
-                        "close": c,
-                        "volume": v,
-                    })
-    except Exception as e:
-        log(f"[NAVER-1M-DBG] fchart 분봉 조회 예외: {e}")
-
-    # 2순위 폴백: 네이버 모바일 증권 분봉 JSON API
-    if not parsed:
-        for m_url in (
-            f"https://m.stock.naver.com/api/chart/domestic/item/{TARGET_CODE}/minute?chartType=minute",
-            f"https://api.stock.naver.com/chart/domestic/item/{TARGET_CODE}/minute",
-        ):
-            try:
-                r = requests.get(m_url, headers=MOBILE_API_HEADERS, timeout=8)
-                if r.status_code != 200:
-                    continue
-                jd = r.json()
-                rows = jd if isinstance(jd, list) else (jd.get("priceInfos") or jd.get("items") or jd.get("result") or [])
-                for row in rows:
-                    if not isinstance(row, dict):
-                        continue
-                    raw_tm = re.sub(r"[^0-9]", "", str(row.get("localDateTime") or row.get("dt") or row.get("time") or ""))
-                    if len(raw_tm) >= 12:
-                        d_part = raw_tm[:8]
-                        t_part = raw_tm[8:14].ljust(6, "0")
-                    else:
-                        continue
-                    if d_part != target_ymd:
-                        continue
-                    c = abs(safe_float(row.get("currentPrice") or row.get("closePrice") or row.get("close")))
-                    o = abs(safe_float(row.get("openPrice") or row.get("open") or c))
-                    h = abs(safe_float(row.get("highPrice") or row.get("high") or c))
-                    l = abs(safe_float(row.get("lowPrice") or row.get("low") or c))
-                    v = abs(safe_float(row.get("accumulatedTradingVolume") or row.get("volume") or 0))
-                    if c > 0:
-                        parsed.append({
-                            "dt": f"{d_part}{t_part}",
-                            "date": d_part,
-                            "time": t_part,
-                            "open": o or c,
-                            "high": h or c,
-                            "low": l or c,
-                            "close": c,
-                            "volume": v,
-                        })
-                if parsed:
-                    break
-            except Exception:
-                continue
-
-    dedup = {x["dt"]: x for x in parsed}
-    out = sorted(dedup.values(), key=lambda x: x["dt"])
-    log(f"[NAVER-1M-DBG] 삼성전자({TARGET_CODE}) {target_ymd} 1분봉 {len(out)}봉 수집 완료")
-    return out
-
-
-def fetch_samsung_supply_and_hoga_naver(target_ymd: str):
-    """
-    IP 등록 없는 네이버 증권 모바일 API로:
-    1) 현재가·등락률 (/api/stock/005930/basic)
-    2) 호가잔량 (/api/stock/005930/askingPrice)
-    3) 외국인·기관 일별 순매수 (/api/stock/005930/trend)
-    """
-    sup = {
-        "cur_price": 0,
-        "change_pct": 0.0,
-        "ask_tot": 0,
-        "bid_tot": 0,
-        "ask1_qty": 0,
-        "bid1_qty": 0,
-        "frgn_net": 0,
-        "orgn_net": 0,
-        "pgm_net": 0,
-    }
-
-    # 1) 현재가 및 등락률
-    try:
-        r_basic = requests.get(
-            f"https://m.stock.naver.com/api/stock/{TARGET_CODE}/basic",
-            headers=MOBILE_API_HEADERS,
-            timeout=6,
-        )
-        if r_basic.status_code == 200:
-            bd = r_basic.json()
-            if isinstance(bd, dict):
-                cp = abs(safe_int(bd.get("closePrice") or bd.get("calcPrice") or bd.get("nowVal")))
-                if cp > 0:
-                    sup["cur_price"] = cp
-                rt = safe_float(bd.get("fluctuationsRatio"), 0.0)
-                rf = (bd.get("compareToPreviousPrice") or {}).get("name", "")
-                if rf in ("FALLING", "LOWER_LIMIT") and rt > 0:
-                    rt = -rt
-                sup["change_pct"] = round(rt, 2)
-    except Exception:
-        pass
-
-    # 2) 실시간 매도/매수 호가 잔량
-    try:
-        r_ask = requests.get(
-            f"https://m.stock.naver.com/api/stock/{TARGET_CODE}/askingPrice",
-            headers=MOBILE_API_HEADERS,
-            timeout=6,
-        )
-        if r_ask.status_code == 200:
-            ad = r_ask.json()
-            if isinstance(ad, dict):
-                sup["ask_tot"] = abs(safe_int(
-                    ad.get("totalSellResidueQuantity") or ad.get("totalAskQuantity") or ad.get("askTotalQuantity")
-                ))
-                sup["bid_tot"] = abs(safe_int(
-                    ad.get("totalBuyResidueQuantity") or ad.get("totalBidQuantity") or ad.get("bidTotalQuantity")
-                ))
-                sell_infos = ad.get("sellInfos") or ad.get("asks") or []
-                buy_infos = ad.get("buyInfos") or ad.get("bids") or []
-                if isinstance(sell_infos, list) and sell_infos:
-                    # 매도 1호가는 보통 배열 마지막 또는 첫 번째에 위치
-                    s_first = sell_infos[-1] if safe_int(sell_infos[-1].get("price")) > 0 else sell_infos[0]
-                    sup["ask1_qty"] = abs(safe_int(s_first.get("quantity") or s_first.get("residueQuantity")))
-                if isinstance(buy_infos, list) and buy_infos:
-                    b_first = buy_infos[0]
-                    sup["bid1_qty"] = abs(safe_int(b_first.get("quantity") or b_first.get("residueQuantity")))
-    except Exception:
-        pass
-
-    # 3) 외국인·기관 일별 순매수 수급
-    try:
-        r_tr = requests.get(
-            f"https://m.stock.naver.com/api/stock/{TARGET_CODE}/trend?pageSize=10&page=1",
-            headers=MOBILE_API_HEADERS,
-            timeout=6,
-        )
-        if r_tr.status_code == 200:
-            td = r_tr.json()
-            rows = td if isinstance(td, list) else (td.get("items") or td.get("trends") or td.get("result") or [])
-            if isinstance(rows, list) and rows:
-                row0 = rows[0]
-                for r in rows:
-                    if isinstance(r, dict):
-                        d_s = re.sub(r"[^0-9]", "", str(r.get("bizdate") or r.get("dt") or r.get("localTradedAt") or ""))[:8]
-                        if d_s == target_ymd:
-                            row0 = r
-                            break
-                if isinstance(row0, dict):
-                    sup["frgn_net"] = safe_int(
-                        row0.get("foreignerPureBuyQuant") or row0.get("foreignerNetBuyQuantity") or row0.get("frgnr_invsr")
-                    )
-                    sup["orgn_net"] = safe_int(
-                        row0.get("organPureBuyQuant") or row0.get("organNetBuyQuantity") or row0.get("orgn")
-                    )
-                    sup["pgm_net"] = safe_int(
-                        row0.get("programPureBuyQuant") or row0.get("programNetBuyQuantity") or 0
-                    )
-    except Exception:
-        pass
-
-    log(
-        f"[NAVER-SUP-DBG] 현재가:{sup['cur_price']:,}원({sup['change_pct']:+.2f}%) | "
-        f"외국인:{format_signed_qty(sup['frgn_net'])}주 · 기관:{format_signed_qty(sup['orgn_net'])}주 | "
-        f"호가(매수{sup['bid_tot']:,}/매도{sup['ask_tot']:,})"
+    end_dt = now_kst()
+    start_dt = end_dt - timedelta(days=430)
+    url = (
+        f"https://api.finance.naver.com/siseJson.naver?symbol={STOCK_CODE}"
+        f"&requestType=1&startTime={start_dt.strftime('%Y%m%d')}&endTime={end_dt.strftime('%Y%m%d')}&timeframe=day"
     )
-    return sup
-
-
-# ==============================================================================
-# 차트도우미 25 분봉 집계 · 박스권 · 돌파 · 눌림목 · 5/10이평 선행 분석 엔진
-# ==============================================================================
-def aggregate_minute_candles(raw_1m_candles, tf_min):
-    tf = max(1, min(10, int(tf_min or 3)))
-    if not raw_1m_candles:
-        return []
-    if tf == 1:
-        return [dict(c) for c in raw_1m_candles]
-
-    grouped = []
-    cur_bucket = None
-    cur_bar = None
-    for c in raw_1m_candles:
-        d_str = str(c.get("date") or "")
-        t_str = str(c.get("time") or "090000").zfill(6)
-        try:
-            hh = int(t_str[:2])
-            mm = int(t_str[2:4])
-        except Exception:
-            hh, mm = 9, 0
-        total_m = hh * 60 + mm
-        bucket_m = (total_m // tf) * tf
-        b_key = f"{d_str}_{bucket_m}"
-        if b_key != cur_bucket:
-            if cur_bar is not None:
-                grouped.append(cur_bar)
-            b_time = f"{bucket_m // 60:02d}{bucket_m % 60:02d}00"
-            cur_bucket = b_key
-            cur_bar = {
-                "dt": f"{d_str}{b_time}",
-                "date": d_str,
-                "time": b_time,
-                "open": float(c["open"]),
-                "high": float(c["high"]),
-                "low": float(c["low"]),
-                "close": float(c["close"]),
-                "volume": float(c.get("volume") or 0.0),
-            }
-        else:
-            cur_bar["high"] = max(cur_bar["high"], float(c["high"]))
-            cur_bar["low"] = min(cur_bar["low"], float(c["low"]))
-            cur_bar["close"] = float(c["close"])
-            cur_bar["volume"] += float(c.get("volume") or 0.0)
-    if cur_bar is not None:
-        grouped.append(cur_bar)
-    return grouped
-
-
-def calc_sma(closes, period):
-    out = [None] * len(closes)
-    if period <= 0 or len(closes) < period:
-        return out
-    running = sum(closes[:period])
-    out[period - 1] = running / period
-    for i in range(period, len(closes)):
-        running += closes[i] - closes[i - period]
-        out[i] = running / period
-    return out
-
-
-def calc_bar_volume_ratio(candles, bar_idx, lookback=10):
-    if not candles or bar_idx < 0 or bar_idx >= len(candles):
-        return 1.0
-    cur_vol = float(candles[bar_idx].get("volume") or 0.0)
-    start_i = max(0, bar_idx - int(lookback))
-    prev_vols = [
-        float(candles[k].get("volume") or 0.0)
-        for k in range(start_i, bar_idx)
-        if float(candles[k].get("volume") or 0.0) > 0
-    ]
-    if not prev_vols:
-        return 1.0 if cur_vol <= 0 else 2.0
-    avg_vol = sum(prev_vols) / len(prev_vols)
-    return (cur_vol / avg_vol) if avg_vol > 0 else 1.0
-
-
-def evaluate_pullback_rebound_setup(candles, bar_idx, ma5=None, lookback=PULLBACK_LOOKBACK_BARS):
-    if not candles or bar_idx < 6 or bar_idx >= len(candles):
-        return False, {"reason": "봉수부족"}
-    cur_bar = candles[bar_idx]
-    cur_date = str(cur_bar.get("date") or "")
-    start_i = max(0, bar_idx - int(lookback))
-    while start_i < bar_idx and cur_date and str(candles[start_i].get("date") or "") != cur_date:
-        start_i += 1
-    if bar_idx - start_i < 6:
-        return False, {"reason": "당일봉수부족"}
-
-    search_end = bar_idx - 2
-    if search_end <= start_i:
-        return False, {"reason": "탐색구간부족"}
-
-    left_hi_idx = max(range(start_i, search_end + 1), key=lambda k: float(candles[k]["high"]))
-    left_hi = float(candles[left_hi_idx]["high"])
-    if left_hi <= 0 or bar_idx - left_hi_idx < 3:
-        return False, {"reason": "눌림기간짧음"}
-
-    bot_idx = min(range(left_hi_idx + 1, bar_idx), key=lambda k: float(candles[k]["low"]))
-    bot_lo = float(candles[bot_idx]["low"])
-    if bot_lo <= 0 or bot_lo >= left_hi:
-        return False, {"reason": "눌림없음"}
-
-    drop_pct = ((left_hi - bot_lo) / left_hi) * 100.0
-    if drop_pct < PULLBACK_MIN_DROP_PCT or drop_pct > PULLBACK_MAX_DROP_PCT:
-        return False, {"reason": f"눌림폭부적합({drop_pct:.2f}%)"}
-
-    base_zone_hi = bot_lo * 1.008
-    base_dwell_cnt = sum(1 for k in range(left_hi_idx + 1, bar_idx) if float(candles[k]["low"]) <= base_zone_hi)
-    if base_dwell_cnt < PULLBACK_MIN_BASE_BARS:
-        return False, {"reason": f"바닥다짐부족({base_dwell_cnt}봉)"}
-
-    cur_lo = float(cur_bar["low"])
-    cur_cl = float(cur_bar["close"])
-    cur_op = float(cur_bar["open"])
-    if cur_lo < bot_lo * 0.998 or cur_cl < cur_op:
-        return False, {"reason": "반등양봉미확인"}
-
-    vs_left_hi_pct = ((cur_cl - left_hi) / left_hi) * 100.0
-    if vs_left_hi_pct < -1.50 or vs_left_hi_pct > 0.80:
-        return False, {"reason": f"우측어깨위치부적합({vs_left_hi_pct:+.2f}%)"}
-
-    if ma5 is not None and bar_idx >= 1 and ma5[bar_idx] is not None and ma5[bar_idx - 1] is not None:
-        if cur_cl < float(ma5[bar_idx]) or float(ma5[bar_idx]) < float(ma5[bar_idx - 1]) * 0.9995:
-            return False, {"reason": "5이평미회복"}
-
-    return True, {
-        "left_hi": int(round(left_hi)),
-        "bot_lo": int(round(bot_lo)),
-        "drop_pct": round(drop_pct, 2),
-        "base_dwell": base_dwell_cnt,
-        "vs_left_hi_pct": round(vs_left_hi_pct, 2),
-    }
-
-
-def detect_ma5_10_early_signals(candles, ma5, ma10):
-    signals = []
-    n = len(candles)
-    if n < 5 or len(ma5) != n or len(ma10) != n:
-        return signals
-    for i in range(2, n):
-        m5_0, m10_0 = ma5[i], ma10[i]
-        m5_1, m10_1 = ma5[i - 1], ma10[i - 1]
-        m5_2 = ma5[i - 2]
-        if None in (m5_0, m10_0, m5_1, m10_1, m5_2):
-            continue
-        bar = candles[i]
-        if bar["date"] != candles[i - 1]["date"]:
-            continue
-        c_px = float(bar["close"])
-        o_px = float(bar["open"])
-        is_bull = c_px >= o_px
-        vol_r = calc_bar_volume_ratio(candles, i, lookback=10)
-        pb_ok, pb_meta = evaluate_pullback_rebound_setup(candles, i, ma5=ma5)
-
-        if (m5_1 <= m10_1) and (m5_0 > m10_0) and (c_px >= m5_0):
-            pb_tag = f"·바가지눌림-{pb_meta['drop_pct']:.1f}%" if pb_ok else ""
-            signals.append({
-                "idx": i,
-                "time": bar["time"][:4],
-                "close": int(round(c_px)),
-                "type": "GC",
-                "vol_ratio": round(vol_r, 2),
-                "is_pullback_rebound": bool(pb_ok),
-                "label": f"5·10이평 골든크로스{pb_tag} ({int(round(c_px)):,}원·거래량{vol_r:.1f}배)",
-            })
-        elif (m5_0 > m10_0) and (m5_1 > m10_1) and (m5_2 >= m5_1) and (m5_0 > m5_1) and is_bull and (c_px > m5_0):
-            if not signals or signals[-1]["idx"] < i - 1:
-                pb_tag = f"·바가지눌림-{pb_meta['drop_pct']:.1f}%" if pb_ok else ""
-                signals.append({
-                    "idx": i,
-                    "time": bar["time"][:4],
-                    "close": int(round(c_px)),
-                    "type": "TURN",
-                    "vol_ratio": round(vol_r, 2),
-                    "is_pullback_rebound": bool(pb_ok),
-                    "label": f"5이평 상향턴 재출발{pb_tag} ({int(round(c_px)):,}원·거래량{vol_r:.1f}배)",
-                })
-    return signals
-
-
-def get_timeframe_box_profile(tf_min):
-    tf = max(1, min(10, int(tf_min or 3)))
-    if tf == 1:
-        return {"tail_bars": 12, "min_bars": 5, "max_width_pct": 2.5, "hist_max_width_pct": 4.2}
-    elif tf == 3:
-        return {"tail_bars": 11, "min_bars": 5, "max_width_pct": 3.5, "hist_max_width_pct": 5.5}
-    elif tf == 5:
-        return {"tail_bars": 9, "min_bars": 4, "max_width_pct": 4.5, "hist_max_width_pct": 7.0}
-    return {"tail_bars": 8, "min_bars": 4, "max_width_pct": 6.0, "hist_max_width_pct": 9.0}
-
-
-def analyze_intraday_box_and_signals(candles, tf_min=3):
-    """차트도우미 25 분봉 박스권·상방돌파·눌림목·이평선행 요약"""
-    n = len(candles)
-    if n < 8:
-        return {
-            "tf_min": tf_min,
-            "bar_count": n,
-            "active_box": None,
-            "up_breakouts": [],
-            "dn_breakouts": [],
-            "latest_ma_signal": None,
-            "pullback_detected": False,
-            "summary": f"{tf_min}분봉 데이터 대기중({n}봉)",
-        }
-
-    prof = get_timeframe_box_profile(tf_min)
-    thr_pct = DEFAULT_BREAKOUT_MIN_PCT
-    vol_thr = DEFAULT_VOL_MULT_MIN
-
-    closes_vec = [float(c["close"]) for c in candles]
-    ma5_vec = calc_sma(closes_vec, 5)
-    ma10_vec = calc_sma(closes_vec, 10)
-
-    up_breakouts = []
-    dn_breakouts = []
-    pullback_detected = False
-
-    i = 0
-    while i <= n - 6:
-        init_win = candles[i:i + 6]
-        b_high = max(x["high"] for x in init_win)
-        b_low = min(x["low"] for x in init_win)
-        if b_low <= 0 or b_high <= b_low:
-            i += 1
-            continue
-        band_w = (b_high - b_low) / b_low * 100.0
-        if not (0.18 <= band_w <= prof["hist_max_width_pct"]):
-            i += 1
-            continue
-
-        end_idx = i + 5
-        for j in range(i + 6, n):
-            c_bar = candles[j]
-            up_ext = ((c_bar["high"] - b_high) / b_high) * 100.0
-            dn_ext = ((b_low - c_bar["low"]) / b_low) * 100.0
-            if up_ext < 0.35 and dn_ext < 0.35:
-                end_idx = j
-                continue
-
-            vol_r = calc_bar_volume_ratio(candles, j, lookback=10)
-            look_ahead = candles[j:min(n, j + SCALPING_HOLD_BARS)]
-            if up_ext >= 0.35:
-                max_up = max(((x["high"] - b_high) / b_high) * 100.0 for x in look_ahead)
-                close_settled = c_bar["close"] > b_high
-                returned = any(x["close"] <= b_high for x in look_ahead)
-                if max_up >= thr_pct and close_settled and (not returned) and vol_r >= vol_thr:
-                    pb_ok, _ = evaluate_pullback_rebound_setup(candles, j, ma5=ma5_vec)
-                    if pb_ok:
-                        pullback_detected = True
-                    up_breakouts.append({
-                        "time": c_bar["time"][:4],
-                        "box_high": int(round(b_high)),
-                        "close": int(round(c_bar["close"])),
-                        "break_pct": round(max_up, 2),
-                        "vol_ratio": round(vol_r, 2),
-                        "is_pullback_rebound": bool(pb_ok),
-                    })
-                end_idx = j
-                break
-            elif dn_ext >= 0.35:
-                max_dn = max(((b_low - x["low"]) / b_low) * 100.0 for x in look_ahead)
-                close_settled = c_bar["close"] < b_low
-                returned = any(x["close"] >= b_low for x in look_ahead)
-                if max_dn >= thr_pct and close_settled and (not returned) and vol_r >= vol_thr:
-                    dn_breakouts.append({
-                        "time": c_bar["time"][:4],
-                        "box_low": int(round(b_low)),
-                        "close": int(round(c_bar["close"])),
-                        "break_pct": round(max_dn, 2),
-                        "vol_ratio": round(vol_r, 2),
-                    })
-                end_idx = j
-                break
-        i = max(i + 4, end_idx + 1)
-
-    tail = candles[-min(n, prof["tail_bars"]):]
-    active_box = None
-    if len(tail) >= prof["min_bars"]:
-        ref_sub = tail[:-1]
-        cur_hi = max(x["high"] for x in ref_sub)
-        cur_lo = min(x["low"] for x in ref_sub)
-        band_pct = ((cur_hi - cur_lo) / cur_lo * 100.0) if cur_lo > 0 else 0.0
-        if cur_hi > cur_lo and (0.15 <= band_pct <= prof["max_width_pct"]):
-            active_box = {
-                "low": int(round(cur_lo)),
-                "high": int(round(cur_hi)),
-                "width_pct": round(band_pct, 2),
-            }
-
-    ma_sigs = detect_ma5_10_early_signals(candles, ma5_vec, ma10_vec)
-    latest_ma = ma_sigs[-1] if (ma_sigs and ma_sigs[-1]["idx"] >= n - 3) else None
-    if latest_ma and latest_ma.get("is_pullback_rebound"):
-        pullback_detected = True
-
-    last_pb_ok, _ = evaluate_pullback_rebound_setup(candles, n - 1, ma5=ma5_vec)
-    if last_pb_ok:
-        pullback_detected = True
-
-    box_txt = f"박스 {active_box['low']:,}~{active_box['high']:,}원({active_box['width_pct']:.1f}%)" if active_box else "추세진행중"
-    summary = f"{tf_min}분봉: {box_txt} | 상방돌파 {len(up_breakouts)}회 · 하방이탈 {len(dn_breakouts)}회"
-    if latest_ma:
-        summary += f" | {latest_ma['label']}"
-
-    return {
-        "tf_min": tf_min,
-        "bar_count": n,
-        "active_box": active_box,
-        "up_breakouts": up_breakouts[-4:],
-        "dn_breakouts": dn_breakouts[-4:],
-        "latest_ma_signal": latest_ma,
-        "pullback_detected": pullback_detected,
-        "summary": summary,
-    }
-
-
-# ==============================================================================
-# 10개 주요 지수 + DART 삼성전자 공시 + 삼성전자 중심 속보 수집
-# ==============================================================================
-def detect_market_session(ref_candles: list):
-    now = datetime.now(KST)
-    today_str = now.strftime("%Y-%m-%d")
-    hm = now.hour * 100 + now.minute
-
-    last_trade_date = ref_candles[-1]["date"] if ref_candles else today_str
-    log(f"[MKT-DBG] 삼성전자 일봉 최종 거래일: {last_trade_date} (현재 KST: {now.strftime('%Y-%m-%d %H:%M')})")
-
-    is_open_day = (last_trade_date == today_str)
-    is_live_session = is_open_day and (800 <= hm < 1530)
-    is_after_close = is_open_day and (hm >= 1530)
-
-    if not is_open_day:
-        status_label = f"휴장일 대기 ({today_str} · 직전 영업일 {last_trade_date})"
-    elif hm < 800:
-        status_label = f"장 시작 전 대기 ({today_str} 08:00 개장 예정)"
-    elif hm >= 1530:
-        status_label = f"장 마감 후 복기 완료 ({today_str} 15:30 기준)"
-    else:
-        status_label = f"장중 실시간 추적 ({today_str} {now.strftime('%H:%M')} 기준)"
-
-    return {
-        "today_str": today_str,
-        "last_trade_date": last_trade_date,
-        "is_open_day": is_open_day,
-        "is_live_session": is_live_session,
-        "is_after_close": is_after_close,
-        "status_label": status_label,
-        "updated_at": now.strftime("%Y-%m-%d %H:%M:%S"),
-    }
-
-
-def _parse_standard_index_json(d):
-    if not isinstance(d, dict):
-        return None
-    for k in ("result", "data", "basic", "item"):
-        if isinstance(d.get(k), dict):
-            d = d[k]
-            break
-    price = d.get("closePrice") or d.get("calcPrice") or d.get("nowVal") or d.get("lastPrice")
-    if price in (None, "", "-"):
-        return None
-    diff = d.get("compareToPreviousClosePrice") or d.get("changePrice") or "0"
-    rate = d.get("fluctuationsRatio") or d.get("changeRate") or "0"
-    rf = (d.get("compareToPreviousPrice") or {}).get("name", "")
-    diff_val = safe_float(diff)
-    rate_val = safe_float(rate)
-    if rf in ("FALLING", "LOWER_LIMIT") and diff_val > 0:
-        diff_val = -diff_val
-    if rf in ("FALLING", "LOWER_LIMIT") and rate_val > 0:
-        rate_val = -rate_val
-    return {
-        "price": str(price),
-        "diff": f"{diff_val:+.2f}",
-        "rate": f"{rate_val:+.2f}%",
-        "rate_num": rate_val,
-    }
-
-
-def _fetch_exchange_usdkrw():
-    for url in (
-        "https://m.stock.naver.com/api/marketindex/exchange/FX_USDKRW",
-        "https://m.stock.naver.com/api/marketindex/exchange/FX_USDKRW/basic",
-        "https://api.stock.naver.com/marketindex/exchange/FX_USDKRW",
-    ):
-        try:
-            r = requests.get(url, headers=HEADERS, timeout=7)
-            if r.status_code == 200:
-                parsed = _parse_standard_index_json(r.json())
-                if parsed and safe_float(parsed.get("price"), 0) > 0:
-                    return parsed
-        except Exception:
-            continue
-    return None
-
-
-def _fetch_nasdaq_futures():
-    for url in (
-        "https://api.stock.naver.com/futures/NQcv1",
-        "https://api.stock.naver.com/futures/NQcv1/basic",
-        "https://m.stock.naver.com/api/futures/NQcv1/basic",
-        "https://m.stock.naver.com/api/index/NDX/basic",
-    ):
-        try:
-            r = requests.get(url, headers=HEADERS, timeout=7)
-            if r.status_code == 200:
-                parsed = _parse_standard_index_json(r.json())
-                if parsed and safe_float(parsed.get("price"), 0) > 0:
-                    return parsed
-        except Exception:
-            continue
-    return None
-
-
-def _fetch_overseas_index_fallback(symbol: str):
-    sym_clean = symbol.lstrip(".")
-    for u in (
-        f"https://m.stock.naver.com/api/index/.{sym_clean}/basic",
-        f"https://m.stock.naver.com/api/index/{sym_clean}/basic",
-        f"https://api.stock.naver.com/index/.{sym_clean}/basic",
-    ):
-        try:
-            r = requests.get(u, headers=HEADERS, timeout=7)
-            if r.status_code == 200:
-                parsed = _parse_standard_index_json(r.json())
-                if parsed and parsed.get("price") not in (None, "", "-", "0"):
-                    return parsed
-        except Exception:
-            continue
-    return None
-
-
-def fetch_indices():
-    prev_payload = load_json("indices.json", default={}) or {}
-    prev_map = {
-        x.get("name"): x
-        for x in (prev_payload.get("items") or [])
-        if isinstance(x, dict) and x.get("name") and x.get("price") not in (None, "", "-", "0")
-    }
-
-    domestic_targets = [
-        ("KOSPI", "https://m.stock.naver.com/api/index/KOSPI/basic"),
-        ("KOSDAQ", "https://m.stock.naver.com/api/index/KOSDAQ/basic"),
-        ("코스피200 선물", "https://m.stock.naver.com/api/index/KPI200/basic"),
-    ]
-    overseas_targets = [
-        ("DOW JONES", ".DJI"),
-        ("NASDAQ", ".IXIC"),
-        ("S&P 500", ".INX"),
-        ("필라델피아 반도체", ".SOX"),
-        ("VIX (공포지수)", ".VIX"),
-    ]
-
-    fetched_map = {}
-    for name, url in domestic_targets:
-        try:
-            r = requests.get(url, headers=HEADERS, timeout=7)
-            if r.status_code == 200:
-                parsed = _parse_standard_index_json(r.json())
-                if parsed and parsed.get("price") not in (None, "", "-", "0"):
-                    fetched_map[name] = {"name": name, **parsed}
-        except Exception:
-            pass
-
-    fx_parsed = _fetch_exchange_usdkrw()
-    if fx_parsed:
-        fetched_map["원/달러 환율"] = {"name": "원/달러 환율", **fx_parsed}
-
-    nq_parsed = _fetch_nasdaq_futures()
-    if nq_parsed:
-        fetched_map["나스닥 100 선물"] = {"name": "나스닥 100 선물", **nq_parsed}
-
-    for name, sym in overseas_targets:
-        ov_parsed = _fetch_overseas_index_fallback(sym)
-        if ov_parsed:
-            fetched_map[name] = {"name": name, **ov_parsed}
-
-    order = [
-        "KOSPI", "KOSDAQ", "코스피200 선물", "원/달러 환율", "나스닥 100 선물",
-        "DOW JONES", "NASDAQ", "S&P 500", "필라델피아 반도체", "VIX (공포지수)",
-    ]
-    results = []
-    for name in order:
-        if name in fetched_map:
-            results.append(fetched_map[name])
-        elif name in prev_map:
-            results.append(dict(prev_map[name]))
-        else:
-            results.append({"name": name, "price": "-", "diff": "0.00", "rate": "0.00%", "rate_num": 0.0})
-    return results
-
-
-def fetch_dart_samsung_disclosures():
-    """DART 전자공시 API에서 최근 14일 삼성전자 주요 공시 조회 (IP 등록 불필요)"""
-    dart_key = (os.getenv("DART_API_KEY") or DEFAULT_DART_API_KEY).strip()
-    if not dart_key:
-        return []
-    end_ymd = datetime.now(KST).strftime("%Y%m%d")
-    bgn_ymd = (datetime.now(KST) - timedelta(days=14)).strftime("%Y%m%d")
     try:
-        resp = requests.get(
-            "https://opendart.fss.or.kr/api/list.json",
-            params={
-                "crtfc_key": dart_key,
-                "corp_code": TARGET_CORP_CODE,
-                "bgn_de": bgn_ymd,
-                "end_de": end_ymd,
-                "page_count": 10,
-            },
-            timeout=7,
-        )
-        data = resp.json() if resp.status_code == 200 else {}
-        if data.get("status") != "000":
-            return []
-        out = []
-        for it in (data.get("list") or [])[:8]:
-            rcept_no = str(it.get("rcept_no") or "").strip()
-            rcept_dt = str(it.get("rcept_dt") or "").strip()
-            dt_disp = f"{rcept_dt[4:6]}/{rcept_dt[6:8]}" if len(rcept_dt) == 8 else rcept_dt
-            out.append({
-                "date": dt_disp,
-                "title": str(it.get("report_nm") or "").strip(),
-                "flr_nm": str(it.get("flr_nm") or "삼성전자").strip(),
-                "url": f"https://dart.fss.or.kr/dsaf001/main.do?rcpNo={rcept_no}" if rcept_no else "https://dart.fss.or.kr",
-            })
-        log(f"[DART-DBG] 삼성전자 최근 공시 {len(out)}건 수집")
-        return out
+        res = requests.get(url, headers=HEADERS, timeout=12)
+        text = res.text.strip()
+        rows = re.findall(r'\["(\d{8})",\s*([\d.]+),\s*([\d.]+),\s*([\d.]+),\s*([\d.]+),\s*([\d.]+)', text)
+        for dt_raw, o_s, h_s, l_s, c_s, v_s in rows:
+            dt_fmt = f"{dt_raw[:4]}-{dt_raw[4:6]}-{dt_raw[6:8]}"
+            bar_map[dt_fmt] = {
+                "date": dt_fmt,
+                "open": int(float(o_s)),
+                "high": int(float(h_s)),
+                "low": int(float(l_s)),
+                "close": int(float(c_s)),
+                "volume": int(float(v_s)),
+            }
     except Exception as e:
-        log(f"[DART-DBG] DART 공시 조회 예외: {e}")
-        return []
+        log(f"[1Y-WARN] 일봉 조회 예외: {e}")
 
+    sorted_dates = sorted(bar_map.keys())
+    cutoff_dt = (end_dt - timedelta(days=400)).strftime("%Y-%m-%d")
+    items = [bar_map[d] for d in sorted_dates if d >= cutoff_dt]
 
-def fetch_samsung_news():
-    """삼성전자·반도체·코스피 관련 핵심 속보 우선 수집"""
-    news_list = []
-    seen = set()
-    now_kst = datetime.now(KST)
-    api_headers = {
-        "User-Agent": HEADERS["User-Agent"],
-        "Accept": "application/json, text/plain, */*",
-        "Referer": "https://stock.naver.com/",
-        "Accept-Language": "ko-KR,ko;q=0.9",
+    out = {
+        "code": STOCK_CODE,
+        "name": STOCK_NAME,
+        "updated_at": now_kst().strftime("%Y-%m-%d %H:%M:%S"),
+        "count": len(items),
+        "items": items,
     }
+    save_json(hist_path, out)
+    if items:
+        log(f"[1Y-SYNC] 삼성전자 일봉 누적 완료 -> {len(items)}거래일 ({items[0]['date']} ~ {items[-1]['date']})")
+    return items
+
+
+def fetch_realtime_quote_and_supply():
+    """네이버 증권 모바일/웹 API로 현재가, 등락률, 외국인/기관 순매수 조회"""
+    cur_price = 0
+    change_pct = 0.0
+    frgn_net = 0
+    orgn_net = 0
+    prog_net = 0
+    bid_tot = 0
+    ask_tot = 0
 
     try:
-        r_stk = requests.get(
-            f"https://m.stock.naver.com/api/news/stock/{TARGET_CODE}?pageSize=25&page=1",
-            headers=api_headers,
-            timeout=8,
-        )
-        if r_stk.status_code == 200:
-            raw_list = r_stk.json()
-            if isinstance(raw_list, dict):
-                raw_list = raw_list.get("items") or raw_list.get("articles") or []
-            for group in (raw_list if isinstance(raw_list, list) else []):
-                items_in = group.get("items") if isinstance(group, dict) and "items" in group else [group]
-                for art in items_in:
-                    if not isinstance(art, dict):
-                        continue
-                    tit = BeautifulSoup(str(art.get("title") or art.get("tit") or ""), "html.parser").get_text().strip()
-                    if not tit or tit in seen:
-                        continue
-                    seen.add(tit)
-                    sub = BeautifulSoup(str(art.get("body") or art.get("subcontent") or ""), "html.parser").get_text().strip()
-                    oid = str(art.get("officeId") or "").strip()
-                    aid = str(art.get("articleId") or "").strip()
-                    link = f"https://n.news.naver.com/mnews/article/{oid}/{aid}" if (oid and aid) else "https://m.stock.naver.com/domestic/stock/005930/news"
-                    dt_s = re.sub(r"[^0-9]", "", str(art.get("datetime") or art.get("dt") or ""))
-                    tm = f"{dt_s[8:10]}:{dt_s[10:12]}" if len(dt_s) >= 12 else now_kst.strftime("%H:%M")
-                    news_list.append({
-                        "id": len(news_list) + 1,
-                        "category": "삼성전자",
-                        "stock": TARGET_NAME,
-                        "code": TARGET_CODE,
-                        "title": tit,
-                        "summary": sub or tit,
-                        "source": str(art.get("officeName") or art.get("officeHname") or "네이버증권"),
-                        "time": tm,
-                        "url": link,
+        r_basic = requests.get(f"https://m.stock.naver.com/api/stock/{STOCK_CODE}/basic", headers=HEADERS, timeout=10)
+        if r_basic.status_code == 200:
+            jb = r_basic.json()
+            px_str = str(jb.get("closePrice", "0")).replace(",", "")
+            rt_str = str(jb.get("fluctuationsRatio", "0")).replace(",", "")
+            cur_price = int(float(px_str or 0))
+            change_pct = float(rt_str or 0.0)
+    except Exception as e:
+        log(f"[NAVER-BASIC-WARN] 현재가 조회 예외: {e}")
+
+    try:
+        r_int = requests.get(f"https://m.stock.naver.com/api/stock/{STOCK_CODE}/integration", headers=HEADERS, timeout=10)
+        if r_int.status_code == 200:
+            ji = r_int.json()
+            deal_trends = ji.get("dealTrendInfos", [])
+            if deal_trends and isinstance(deal_trends, list):
+                latest = deal_trends[0]
+                f_str = str(latest.get("foreignerPureBuyQuant", "0")).replace(",", "").replace("+", "")
+                o_str = str(latest.get("organPureBuyQuant", "0")).replace(",", "").replace("+", "")
+                frgn_net = int(float(f_str or 0))
+                orgn_net = int(float(o_str or 0))
+    except Exception as e:
+        log(f"[NAVER-SUP-WARN] 수급 조회 예외: {e}")
+
+    log(f"[NAVER-SUP-DBG] 현재가:{cur_price:,}원({change_pct:+.2f}%) | 외국인:{frgn_net:+,}주 · 기관:{orgn_net:+,}주")
+    return {
+        "price": cur_price,
+        "change_pct": change_pct,
+        "frgn_net": frgn_net,
+        "orgn_net": orgn_net,
+        "prog_net": prog_net,
+        "bid_tot": bid_tot,
+        "ask_tot": ask_tot,
+    }
+
+
+def fetch_intraday_1m_bars(trade_ymd):
+    """네이버 fchart에서 1분봉 수집 (html.parser 사용으로 xml 파서 경고 제거)"""
+    bars_1m = []
+    try:
+        url = f"https://fchart.stock.naver.com/sise.nhn?symbol={STOCK_CODE}&timeframe=minute&count=600&requestType=0"
+        res = requests.get(url, headers=HEADERS, timeout=10)
+        soup = BeautifulSoup(res.text, "html.parser")
+        for item in soup.find_all("item"):
+            data_attr = item.get("data", "")
+            parts = data_attr.split("|")
+            if len(parts) >= 6:
+                ts, o_s, h_s, l_s, c_s, v_s = parts[:6]
+                if ts.startswith(trade_ymd):
+                    bars_1m.append({
+                        "time": ts,
+                        "open": int(float(o_s)),
+                        "high": int(float(h_s)),
+                        "low": int(float(l_s)),
+                        "close": int(float(c_s)),
+                        "volume": int(float(v_s)),
                     })
-                    if len(news_list) >= 24:
-                        break
-    except Exception:
-        pass
+    except Exception as e:
+        log(f"[NAVER-1M-WARN] 1분봉 조회 예외: {e}")
 
-    for api_cat in ("FLASHNEWS", "RANKNEWS"):
-        try:
-            url = f"https://stock.naver.com/api/domestic/news/list?category={api_cat}&page=1&pageSize=25"
-            resp = requests.get(url, headers=api_headers, timeout=8)
-            if resp.status_code != 200:
-                continue
-            articles = (resp.json() or {}).get("articles") or []
-            for art in articles:
-                if not isinstance(art, dict):
-                    continue
-                tit = BeautifulSoup(str(art.get("title") or ""), "html.parser").get_text().strip()
-                if not tit or tit in seen:
-                    continue
-                sub = BeautifulSoup(str(art.get("subcontent") or ""), "html.parser").get_text().strip()
-                full_t = f"{tit} {sub}"
-                is_sam = any(kw in full_t for kw in SAMSUNG_FOCUS_KW)
-                if not is_sam and len(news_list) >= 15:
-                    continue
-                seen.add(tit)
-                oid = str(art.get("officeId") or "").strip()
-                aid = str(art.get("articleId") or "").strip()
-                link = f"https://n.news.naver.com/mnews/article/{oid}/{aid}" if (oid and aid) else "https://stock.naver.com/news"
-                dt_s = re.sub(r"[^0-9]", "", str(art.get("datetime") or ""))
-                tm = f"{dt_s[8:10]}:{dt_s[10:12]}" if len(dt_s) >= 12 else now_kst.strftime("%H:%M")
-                news_list.append({
-                    "id": len(news_list) + 1,
-                    "category": "삼성·반도체" if is_sam else "시장속보",
-                    "stock": TARGET_NAME if "삼성" in full_t else "",
-                    "code": TARGET_CODE if "삼성" in full_t else "",
-                    "title": tit,
-                    "summary": sub or tit,
-                    "source": str(art.get("officeHname") or "네이버증권"),
-                    "time": tm,
-                    "url": link,
-                })
-                if len(news_list) >= 36:
-                    break
-        except Exception:
-            pass
-
-    log(f"[NEWS-DBG] 삼성전자 중심 뉴스 수집 완료 -> {len(news_list)}건")
-    return news_list
+    log(f"[NAVER-1M-DBG] 삼성전자({STOCK_CODE}) {trade_ymd} 1분봉 {len(bars_1m)}봉 수집 완료")
+    return bars_1m
 
 
-# ==============================================================================
-# 삼성전자(005930) 장기 스윙 · 그리드 분할 매수/매도 · 시드 증식 정밀 분석 엔진
-# ==============================================================================
-def analyze_samsung_long_swing(
-    candles: list,
-    raw_1m: list,
-    supply: dict,
-    indices: list,
-    news_list: list,
-    dart_list: list,
-    session: dict,
-):
+def build_timeframe_signals(bars_1m):
+    """차트도우미 로직 기반 1·3·5·10분봉 박스권 및 상방돌파·하방이탈 분석"""
+    result = {}
+    for tf in (1, 3, 5, 10):
+        key = f"{tf}m"
+        if not bars_1m:
+            result[key] = {
+                "tf": tf,
+                "bar_count": 0,
+                "box_low": 0,
+                "box_high": 0,
+                "up_breakout_count": 0,
+                "down_break_count": 0,
+                "has_signal": False,
+                "summary": f"{tf}분봉: 장중 분봉 데이터 대기 중",
+            }
+            continue
+
+        grouped = []
+        for i in range(0, len(bars_1m), tf):
+            chunk = bars_1m[i : i + tf]
+            grouped.append({
+                "open": chunk[0]["open"],
+                "high": max(x["high"] for x in chunk),
+                "low": min(x["low"] for x in chunk),
+                "close": chunk[-1]["close"],
+                "volume": sum(x["volume"] for x in chunk),
+            })
+
+        recent = grouped[-15:] if len(grouped) >= 15 else grouped
+        box_window = recent[:-1] if len(recent) >= 4 else recent
+        box_low = min(x["low"] for x in box_window)
+        box_high = max(x["high"] for x in box_window)
+        box_pct = ((box_high - box_low) / box_low * 100.0) if box_low > 0 else 0.0
+
+        up_cnt = 0
+        dn_cnt = 0
+        for idx in range(3, len(grouped)):
+            prev3 = grouped[idx - 3 : idx]
+            cur = grouped[idx]
+            p_hi = max(x["high"] for x in prev3)
+            p_lo = min(x["low"] for x in prev3)
+            avg_v = sum(x["volume"] for x in prev3) / 3.0
+            if cur["close"] > p_hi and cur["volume"] >= avg_v * 1.2:
+                up_cnt += 1
+            elif cur["close"] < p_lo and cur["volume"] >= avg_v * 1.2:
+                dn_cnt += 1
+
+        last_bar = grouped[-1]
+        has_sig = (last_bar["close"] > box_high and box_high > 0) or (up_cnt >= 2 and dn_cnt == 0)
+        summary = (
+            f"{tf}분봉: 박스 {box_low:,}~{box_high:,}원({box_pct:.1f}%) | "
+            f"상방돌파 {up_cnt}회 · 하방이탈 {dn_cnt}회"
+        )
+        result[key] = {
+            "tf": tf,
+            "bar_count": len(grouped),
+            "box_low": box_low,
+            "box_high": box_high,
+            "box_pct": round(box_pct, 2),
+            "up_breakout_count": up_cnt,
+            "down_break_count": dn_cnt,
+            "has_signal": has_sig,
+            "summary": summary,
+        }
+    return result
+
+
+def build_realistic_swing_plan(daily_bars, quote_info, tf_signals):
     """
-    며칠~수개월 장기 스윙 기준 삼성전자(005930) 정밀 분석:
-    1) 최소 1년치(약 250거래일) 일봉 추세(5/10/20/60/120/200이평, 6개월/12개월 위치%, 20일 평균진폭)
-    2) 1/3/5/10분봉 차트도우미 박스권·돌파·바가지눌림·이평선행 판독
-    3) 낮을 때 분할 매수(1~4차) / 높을 때 일부 분할 매도(1~4차) 시드 증식 가이드 생성
+    v29 현실적 장기 스윙 분할 매수/매도 그리드 산출:
+    - 기존 1년 최고/최저(-25% / +99%) 대신 최근 1개월(22일)·3개월(65일) 저점/고점 + 20/60/120일 이평선 + 20일 ATR 기준으로 현실적인 4단계 구간 계산
     """
-    if len(candles) < 20:
-        return None
+    latest_bar = daily_bars[-1]
+    trade_date = latest_bar["date"]
+    cur_price = quote_info["price"] if quote_info["price"] > 0 else latest_bar["close"]
+    change_pct = quote_info["change_pct"]
+    if change_pct == 0.0 and len(daily_bars) >= 2:
+        prev_c = daily_bars[-2]["close"]
+        if prev_c > 0:
+            change_pct = round((cur_price - prev_c) / prev_c * 100.0, 2)
 
-    lookback_days = len(candles)
-    lookback_months = max(1, round(lookback_days / 21.0))
-    last = candles[-1]
-    prev = candles[-2]
+    closes = [b["close"] for b in daily_bars]
+    highs = [b["high"] for b in daily_bars]
+    lows = [b["low"] for b in daily_bars]
 
-    cur_price = int(supply.get("cur_price") or 0)
-    if cur_price <= 0:
-        cur_price = int(last["close"])
-    change_pct = float(supply.get("change_pct") or 0.0)
-    if change_pct == 0.0 and prev["close"] > 0:
-        change_pct = round((cur_price - prev["close"]) / prev["close"] * 100.0, 2)
+    def sma(arr, n):
+        sub = arr[-n:] if len(arr) >= n else arr
+        return sum(sub) / len(sub) if sub else cur_price
 
-    closes_all = [float(c["close"]) for c in candles]
-    highs_all = [float(c["high"]) for c in candles]
-    lows_all = [float(c["low"]) for c in candles]
-    vols_all = [float(c["volume"]) for c in candles]
+    ma20 = sma(closes, 20)
+    ma60 = sma(closes, 60)
+    ma120 = sma(closes, 120)
+    ma200 = sma(closes, 200)
 
-    ma5 = sum(closes_all[-5:]) / 5.0
-    ma10 = sum(closes_all[-10:]) / 10.0
-    ma20 = sum(closes_all[-20:]) / 20.0
-    ma60 = sum(closes_all[-60:]) / len(closes_all[-60:])
-    ma120 = sum(closes_all[-120:]) / len(closes_all[-120:])
-    ma200 = sum(closes_all[-200:]) / len(closes_all[-200:])
+    bars_1m = daily_bars[-22:]
+    bars_3m = daily_bars[-65:]
+    bars_6m = daily_bars[-130:]
 
-    gap5_pct = (cur_price - ma5) / ma5 * 100.0
-    gap20_pct = (cur_price - ma20) / ma20 * 100.0
-    gap60_pct = (cur_price - ma60) / ma60 * 100.0
-    gap120_pct = (cur_price - ma120) / ma120 * 100.0
+    high_1m = max(b["high"] for b in bars_1m)
+    low_1m = min(b["low"] for b in bars_1m)
+    high_3m = max(b["high"] for b in bars_3m)
+    low_3m = min(b["low"] for b in bars_3m)
+    high_6m = max(b["high"] for b in bars_6m)
+    low_6m = min(b["low"] for b in bars_6m)
+    high_12m = max(highs)
+    low_12m = min(lows)
 
-    high_6m = int(max(highs_all[-120:]))
-    low_6m = int(min(lows_all[-120:]))
+    pos_1m = ((cur_price - low_1m) / max(1, high_1m - low_1m)) * 100.0
     pos_6m = ((cur_price - low_6m) / max(1, high_6m - low_6m)) * 100.0
-
-    high_12m = int(max(highs_all[-260:]))
-    low_12m = int(min(lows_all[-260:]))
     pos_12m = ((cur_price - low_12m) / max(1, high_12m - low_12m)) * 100.0
 
-    recent20 = candles[-20:]
-    high_20d = int(max(c["high"] for c in recent20))
-    low_20d = int(min(c["low"] for c in recent20))
-    pos_20d = ((cur_price - low_20d) / max(1, high_20d - low_20d)) * 100.0
+    ranges_20 = [
+        ((b["high"] - b["low"]) / max(1, b["low"])) * 100.0
+        for b in daily_bars[-20:]
+    ]
+    avg_range_20d = sum(ranges_20) / len(ranges_20) if ranges_20 else 3.5
+    step_pct = max(2.2, min(4.2, avg_range_20d * 0.65))  # 1단계당 약 2.5% ~ 3.8% 간격
 
-    daily_ranges = []
-    for c in recent20:
-        b = c["open"] if c["open"] > 0 else c["close"]
-        if b > 0:
-            daily_ranges.append((c["high"] - c["low"]) / b * 100.0)
-    avg_range20 = sum(daily_ranges) / len(daily_ranges) if daily_ranges else 2.6
+    # === 현실적인 4단계 분할 매수선 (현재가 기준 -2.5% ~ -12% 범위 내외) ===
+    b1_raw = min(cur_price * (1.0 - step_pct * 0.75 / 100.0), max(low_1m * 1.015, cur_price * 0.975))
+    b1_px = round_krx_tick(b1_raw)
+    if b1_px >= cur_price:
+        b1_px = round_krx_tick(cur_price * 0.975)
 
-    avg_vol20 = sum(vols_all[-21:-1]) / max(1, len(vols_all[-21:-1]))
-    vol_ratio20 = (last["volume"] / avg_vol20) if avg_vol20 > 0 else 1.0
+    b2_raw = min(b1_px * 0.968, max(low_1m * 0.995, cur_price * 0.945))
+    b2_px = round_krx_tick(b2_raw)
+    if b2_px >= b1_px:
+        b2_px = round_krx_tick(b1_px * 0.965)
 
-    tf_reports = {}
-    any_pb_rebound = False
-    any_up_breakout = False
-    any_ma_turn = False
-    for tf in ANALYSIS_TIMEFRAMES:
-        c_tf = aggregate_minute_candles(raw_1m, tf)
-        rep = analyze_intraday_box_and_signals(c_tf, tf_min=tf)
-        tf_reports[f"{tf}m"] = rep
-        if rep.get("pullback_detected"):
-            any_pb_rebound = True
-        if rep.get("up_breakouts"):
-            any_up_breakout = True
-        if rep.get("latest_ma_signal"):
-            any_ma_turn = True
+    b3_raw = min(b2_px * 0.962, max(low_3m * 0.99, cur_price * 0.91))
+    b3_px = round_krx_tick(b3_raw)
+    if b3_px >= b2_px:
+        b3_px = round_krx_tick(b2_px * 0.96)
 
-    kospi_rt = next((x["rate_num"] for x in indices if x["name"] == "KOSPI"), 0.0)
-    sox_rt = next((x["rate_num"] for x in indices if "반도체" in x["name"]), 0.0)
-    vix_px = safe_float(next((x["price"] for x in indices if "VIX" in x["name"]), "18.0"), 18.0)
+    b4_raw = min(b3_px * 0.955, cur_price * 0.87)
+    b4_px = round_krx_tick(b4_raw)
+    if b4_px >= b3_px:
+        b4_px = round_krx_tick(b3_px * 0.95)
 
-    frgn_net = int(supply.get("frgn_net") or 0)
-    orgn_net = int(supply.get("orgn_net") or 0)
-    pgm_net = int(supply.get("pgm_net") or 0)
-    ask_tot = int(supply.get("ask_tot") or 0)
-    bid_tot = int(supply.get("bid_tot") or 0)
-    hoga_ratio = round(bid_tot / ask_tot, 2) if ask_tot > 0 else 0.0
-
-    buy_score = 50
-    if pos_12m <= 30.0 or pos_6m <= 28.0:
-        buy_score += 22
-    elif pos_12m <= 45.0 or pos_6m <= 42.0:
-        buy_score += 13
-    elif pos_6m >= 78.0:
-        buy_score -= 18
-
-    if gap20_pct <= -3.0:
-        buy_score += 12
-    elif gap20_pct >= 6.0:
-        buy_score -= 14
-
-    if any_pb_rebound or any_ma_turn:
-        buy_score += 10
-    if (frgn_net + orgn_net + pgm_net) > 0:
-        buy_score += 8
-    elif (frgn_net + orgn_net) < -1_500_000:
-        buy_score -= 8
-    if sox_rt >= 1.0:
-        buy_score += 5
-    elif sox_rt <= -2.0:
-        buy_score -= 5
-    buy_score = max(5, min(95, buy_score))
-
-    sell_score = 50
-    if pos_6m >= 75.0 or pos_20d >= 85.0:
-        sell_score += 22
-    elif pos_6m >= 60.0:
-        sell_score += 10
-    elif pos_6m <= 32.0:
-        sell_score -= 18
-
-    if gap5_pct >= 4.5 or gap20_pct >= 9.0:
-        sell_score += 15
-    if any_up_breakout and pos_20d >= 80.0:
-        sell_score += 8
-    if ask_tot > 0 and bid_tot > 0 and ask_tot > bid_tot * 1.4:
-        sell_score += 6
-    sell_score = max(5, min(95, sell_score))
-
-    if buy_score >= 66 and sell_score < 60:
-        action_code = "ACCUMULATE_BUY"
-        action_badge = "🔵 낮을 때 일부 분할매수 구간"
-        action_desc = (
-            f"1년 가격위치 {pos_12m:.0f}% · 6개월 위치 {pos_6m:.0f}% · 20일선 이격 {gap20_pct:+.1f}%로 중·장기 눌림 영역입니다. "
-            "장기 스윙 시드의 15~25%씩 분할 매수하여 평균단가를 낮추기 유리합니다."
-        )
-    elif sell_score >= 66 and buy_score < 60:
-        action_code = "PARTIAL_TAKE_PROFIT"
-        action_badge = "🔴 높을 때 일부 분할익절 구간"
-        action_desc = (
-            f"1년 가격위치 {pos_12m:.0f}% · 6개월 위치 {pos_6m:.0f}% · 20일선 이격 {gap20_pct:+.1f}%로 반등 상단 구간입니다. "
-            "전량 청산이 아닌 보유 물량의 20~30%를 일부 익절해 현금(시드)을 확보하세요."
-        )
-    else:
-        action_code = "HOLD_AND_GRID"
-        action_badge = "🟡 중립 추세홀딩 · 예약 분할대기"
-        action_desc = (
-            f"현재가 {cur_price:,}원(1년 위치 {pos_12m:.0f}% · 6개월 위치 {pos_6m:.0f}%)은 추세 소화 구간입니다. "
-            "무리한 추격 대신 아래 1~4차 분할매수선과 위 1~4차 일부익절선에 걸어두고 장기 홀딩하세요."
-        )
-
-    def round_krx_tick(px):
-        p = int(round(px))
-        if p >= 200_000:
-            return int(round(p / 500.0) * 500)
-        if p >= 50_000:
-            return int(round(p / 100.0) * 100)
-        return int(round(p / 50.0) * 50)
-
-    step_unit = max(0.024, (avg_range20 / 100.0) * 1.15)
+    defense_price = round_krx_tick((b2_px + b3_px) / 2.0)
 
     buy_levels = [
         {
-            "step": "1차 분할매수 (눌림 1단계)",
-            "price": round_krx_tick(cur_price * (1.0 - step_unit * 0.8)),
-            "drop_pct": round(-step_unit * 0.8 * 100, 1),
-            "seed_ratio": "시드 20%",
-            "note": "단기 5·10일선 눌림 및 분봉 바가지 반등 확인 구간",
+            "step": 1,
+            "label": "1차 분할매수 (단기눌림)",
+            "seed_pct": 25,
+            "price": b1_px,
+            "diff_pct": round((b1_px - cur_price) / cur_price * 100.0, 1),
+            "desc": f"당일·직전 눌림 지지({b1_px:,}원) 1차 진입",
         },
         {
-            "step": "2차 분할매수 (지지 2단계)",
-            "price": round_krx_tick(min(ma20 * 0.99, cur_price * (1.0 - step_unit * 1.8))),
-            "drop_pct": round(((min(ma20 * 0.99, cur_price * (1.0 - step_unit * 1.8)) - cur_price) / cur_price) * 100, 1),
-            "seed_ratio": "시드 25%",
-            "note": f"20일선({int(round(ma20)):,}원) 하단 및 최근 20일 저점권",
+            "step": 2,
+            "label": "2차 분할매수 (1개월저점)",
+            "seed_pct": 25,
+            "price": b2_px,
+            "diff_pct": round((b2_px - cur_price) / cur_price * 100.0, 1),
+            "desc": f"최근 1개월 최저({low_1m:,}원) 부근 핵심 지지선",
         },
         {
-            "step": "3차 분할매수 (중기 3단계)",
-            "price": round_krx_tick(min(ma60 * 0.99, cur_price * (1.0 - step_unit * 3.0))),
-            "drop_pct": round(((min(ma60 * 0.99, cur_price * (1.0 - step_unit * 3.0)) - cur_price) / cur_price) * 100, 1),
-            "seed_ratio": "시드 25%",
-            "note": f"60일선({int(round(ma60)):,}원) 중기 수급 방어선",
+            "step": 3,
+            "label": "3차 분할매수 (이탈방어)",
+            "seed_pct": 25,
+            "price": b3_px,
+            "diff_pct": round((b3_px - cur_price) / cur_price * 100.0, 1),
+            "desc": f"1개월 저점 이탈 시 평단 낮추기 ({b3_px:,}원)",
         },
         {
-            "step": "4차 분할매수 (1년저점 4단계)",
-            "price": round_krx_tick(max(low_12m, cur_price * (1.0 - step_unit * 4.5))),
-            "drop_pct": round(((max(low_12m, cur_price * (1.0 - step_unit * 4.5)) - cur_price) / cur_price) * 100, 1),
-            "seed_ratio": "시드 30% (예비현금)",
-            "note": f"1년 저점({low_12m:,}원) 방어 구간 · 최종 평단 낮추기",
+            "step": 4,
+            "label": "4차 분할매수 (예비현금)",
+            "seed_pct": 25,
+            "price": b4_px,
+            "diff_pct": round((b4_px - cur_price) / cur_price * 100.0, 1),
+            "desc": "투매·급락 과매도 구간 최종 예비시드 투입",
         },
     ]
+
+    # === 현실적인 4단계 일부 분할 매도선 (현재가 기준 +5% ~ +35% 균등 단계) ===
+    s1_raw = max(cur_price * 1.05, ma20 if ma20 > cur_price * 1.02 else cur_price * 1.055)
+    s1_px = round_krx_tick(s1_raw)
+
+    s2_raw = max(s1_px * 1.06, cur_price * 1.115)
+    s2_px = round_krx_tick(s2_raw)
+
+    s3_raw = max(s2_px * 1.07, min(high_1m, cur_price * 1.21))
+    if s3_raw <= s2_px * 1.04:
+        s3_raw = s2_px * 1.07
+    s3_px = round_krx_tick(s3_raw)
+
+    s4_raw = max(s3_px * 1.12, min(max(ma60, ma120), cur_price * 1.38))
+    if s4_raw <= s3_px * 1.06:
+        s4_raw = s3_px * 1.12
+    s4_px = round_krx_tick(s4_raw)
 
     sell_levels = [
         {
-            "step": "1차 일부익절 (단기반등)",
-            "price": round_krx_tick(cur_price * (1.0 + step_unit * 1.2)),
-            "gain_pct": round(step_unit * 1.2 * 100, 1),
-            "sell_ratio": "보유량 20% 매도",
-            "note": "단기 반등 시 원금 일부 회수 및 재매수 현금 확보",
+            "step": 1,
+            "label": "1차 일부익절 (단기반등)",
+            "hold_pct": 25,
+            "price": s1_px,
+            "diff_pct": round((s1_px - cur_price) / cur_price * 100.0, 1),
+            "desc": f"20일선({int(round(ma20)):,}원) 부근 첫 반등 시 원금 일부 회수",
         },
         {
-            "step": "2차 일부익절 (박스상단)",
-            "price": round_krx_tick(max(high_20d, cur_price * (1.0 + step_unit * 2.4))),
-            "gain_pct": round(((max(high_20d, cur_price * (1.0 + step_unit * 2.4)) - cur_price) / cur_price) * 100, 1),
-            "sell_ratio": "보유량 25% 매도",
-            "note": f"최근 20일 고점({high_20d:,}원) 저항 돌파 구간",
+            "step": 2,
+            "label": "2차 일부익절 (매물돌파)",
+            "hold_pct": 25,
+            "price": s2_px,
+            "diff_pct": round((s2_px - cur_price) / cur_price * 100.0, 1),
+            "desc": "단기 매물대 돌파 후 수익 확정 · 현금 비중 확대",
         },
         {
-            "step": "3차 일부익절 (중기추세)",
-            "price": round_krx_tick(cur_price * (1.0 + step_unit * 4.0)),
-            "gain_pct": round(step_unit * 4.0 * 100, 1),
-            "sell_ratio": "보유량 25% 매도",
-            "note": "중기 추세 확장 구간 · 확보 현금으로 다음 눌림 대기",
+            "step": 3,
+            "label": "3차 일부익절 (박스상단)",
+            "hold_pct": 25,
+            "price": s3_px,
+            "diff_pct": round((s3_px - cur_price) / cur_price * 100.0, 1),
+            "desc": f"최근 1개월 고점({high_1m:,}원) 저항권 분할 청산",
         },
         {
-            "step": "4차 핵심익절 (1년전고점)",
-            "price": round_krx_tick(max(high_6m * 0.96, cur_price * (1.0 + step_unit * 6.0))),
-            "gain_pct": round(((max(high_6m * 0.96, cur_price * (1.0 + step_unit * 6.0)) - cur_price) / cur_price) * 100, 1),
-            "sell_ratio": "보유량 30% (코어물량)",
-            "note": f"6개월 고점({high_6m:,}원) · 1년 최고({high_12m:,}원) 추세 익절",
+            "step": 4,
+            "label": "4차 핵심익절 (중기추세)",
+            "hold_pct": 25,
+            "price": s4_px,
+            "diff_pct": round((s4_px - cur_price) / cur_price * 100.0, 1),
+            "desc": f"60·120일선({int(round(ma60)):,}~{int(round(ma120)):,}원) 추세 복귀 목표",
         },
     ]
 
-    risk_defense_price = round_krx_tick(low_6m * 0.97)
+    # 매수/매도 점수 산출 (외국인 대규모 순매도 보정 반영)
+    ma20_gap = ((cur_price - ma20) / max(1, ma20)) * 100.0
+    buy_score = 50
+    sell_score = 50
 
-    sam_catalysts = []
-    for d_item in dart_list[:3]:
-        sam_catalysts.append(f"[DART {d_item['date']}] {d_item['title']}")
-    for n_item in news_list[:4]:
-        if any(kw in n_item.get("title", "") for kw in POSITIVE_CATALYST_KW):
-            sam_catalysts.append(f"[뉴스] {n_item['title']}")
+    if pos_6m <= 15:
+        buy_score += 22
+    elif pos_6m <= 30:
+        buy_score += 12
+    elif pos_6m >= 75:
+        sell_score += 22
+
+    if ma20_gap <= -4.0:
+        buy_score += 14
+    elif ma20_gap >= 5.0:
+        sell_score += 15
+
+    frgn_net = quote_info["frgn_net"]
+    orgn_net = quote_info["orgn_net"]
+    if frgn_net <= -2000000:
+        buy_score -= 12  # 외국인 대량 매도 시 성급한 추격/물타기 자제 보정
+    elif frgn_net >= 500000:
+        buy_score += 8
+
+    if orgn_net >= 500000:
+        buy_score += 5
+
+    buy_score = max(10, min(95, int(round(buy_score))))
+    sell_score = max(10, min(95, int(round(sell_score))))
+
+    if buy_score >= 68:
+        action_code = "BUY_ZONE"
+        action_badge = "🔵 낮을 때 일부 분할매수 구간"
+        action_desc = (
+            f"6개월 위치 {pos_6m:.0f}% · 20일선 이격 {ma20_gap:.1f}% 눌림 영역입니다. "
+            f"다만 외국인 수급({frgn_net:+,}주)을 확인하며 1차({b1_px:,}원)·2차({b2_px:,}원)에 시드 25%씩 나눠 진입하세요."
+        )
+    elif sell_score >= 68:
+        action_code = "SELL_ZONE"
+        action_badge = "🔴 높을 때 일부 분할매도 구간"
+        action_desc = (
+            f"단기 반등 및 저항권 접근 구간입니다. 1차({s1_px:,}원)·2차({s2_px:,}원)에서 보유 물량의 25%씩 일부 익절해 현금을 확보하세요."
+        )
+    else:
+        action_code = "HOLD_WATCH"
+        action_badge = "🟡 중립 관망 · 기준선 대기 구간"
+        action_desc = (
+            f"현재가({cur_price:,}원)는 1차 매수선({b1_px:,}원)과 1차 익절선({s1_px:,}원) 사이 중립 구간입니다. 지정된 가격 도달 전까지 현금을 유지하세요."
+        )
 
     return {
-        "updated_at": session["updated_at"],
-        "trade_date": session["last_trade_date"],
-        "code": TARGET_CODE,
-        "name": TARGET_NAME,
-        "data_source": "네이버 금융 일봉·분봉·수급/호가 + DART 공시 (무IP 공개API)",
-        "swing_horizon": "며칠 ~ 수개월 장기 스윙 (그리드 분할매수 · 일부 분할매도)",
+        "code": STOCK_CODE,
+        "name": STOCK_NAME,
+        "trade_date": trade_date,
+        "updated_at": now_kst().strftime("%Y-%m-%d %H:%M:%S"),
         "price": cur_price,
-        "change_pct": change_pct,
+        "change_pct": round(change_pct, 2),
+        "buy_score": buy_score,
+        "sell_score": sell_score,
         "action_code": action_code,
         "action_badge": action_badge,
         "action_desc": action_desc,
-        "buy_score": buy_score,
-        "sell_score": sell_score,
+        "defense_price": defense_price,
         "moving_averages": {
-            "ma5": int(round(ma5)),
-            "ma10": int(round(ma10)),
-            "ma20": int(round(ma20)),
-            "ma60": int(round(ma60)),
-            "ma120": int(round(ma120)),
-            "ma200": int(round(ma200)),
-            "gap5_pct": round(gap5_pct, 2),
-            "gap20_pct": round(gap20_pct, 2),
-            "gap60_pct": round(gap60_pct, 2),
-            "gap120_pct": round(gap120_pct, 2),
+            "ma20": round(ma20, 1),
+            "ma60": round(ma60, 1),
+            "ma120": round(ma120, 1),
+            "ma200": round(ma200, 1),
+            "ma20_gap_pct": round(ma20_gap, 2),
         },
         "range_stats": {
-            "start_date": candles[0]["date"],
-            "end_date": candles[-1]["date"],
-            "lookback_days": lookback_days,
-            "lookback_months": lookback_months,
-            "high_20d": high_20d,
-            "low_20d": low_20d,
-            "pos_20d": round(pos_20d, 1),
+            "high_1m": high_1m,
+            "low_1m": low_1m,
+            "high_3m": high_3m,
+            "low_3m": low_3m,
             "high_6m": high_6m,
             "low_6m": low_6m,
-            "pos_6m": round(pos_6m, 1),
             "high_12m": high_12m,
             "low_12m": low_12m,
+            "pos_1m": round(pos_1m, 1),
+            "pos_6m": round(pos_6m, 1),
             "pos_12m": round(pos_12m, 1),
-            "avg_range20": round(avg_range20, 2),
-            "vol_ratio20": round(vol_ratio20, 2),
+            "avg_range_20d": round(avg_range_20d, 2),
         },
         "supply": {
             "frgn_net": frgn_net,
             "orgn_net": orgn_net,
-            "pgm_net": pgm_net,
-            "ask_tot": ask_tot,
-            "bid_tot": bid_tot,
-            "hoga_ratio": hoga_ratio,
-            "summary": (
-                f"외국인 {format_signed_qty(frgn_net)}주 · 기관 {format_signed_qty(orgn_net)}주 | "
-                f"호가 매수/매도비 {hoga_ratio:.2f}배"
-            ),
+            "prog_net": prog_net,
+            "bid_tot": quote_info["bid_tot"],
+            "ask_tot": quote_info["ask_tot"],
         },
-        "macro": {
-            "kospi_rt": kospi_rt,
-            "sox_rt": sox_rt,
-            "vix_px": vix_px,
-        },
-        "intraday_timeframes": tf_reports,
+        "intraday_timeframes": tf_signals,
         "buy_levels": buy_levels,
         "sell_levels": sell_levels,
-        "risk_defense_price": risk_defense_price,
-        "catalysts": sam_catalysts[:5],
-        "dart_disclosures": dart_list,
     }
 
 
-# ==============================================================================
-# 예측 실패 시 AI 공유용 복기 멘트 자동 생성 (장기 스윙 · 분할 매수/매도 추적)
-# ==============================================================================
-def update_samsung_swing_review(swing_data: dict, candles: list, session: dict):
-    history = load_json("samsung_swing_history.json", default={}) or {}
-    today_str = session["today_str"]
-    last_trade_date = session["last_trade_date"]
-
-    if swing_data and session["is_open_day"]:
-        if today_str not in history or not history[today_str].get("snapshot"):
-            history[today_str] = {
-                "date": today_str,
-                "snapshot": {
-                    "action_code": swing_data["action_code"],
-                    "action_badge": swing_data["action_badge"],
-                    "ref_price": swing_data["price"],
-                    "buy_score": swing_data["buy_score"],
-                    "sell_score": swing_data["sell_score"],
-                    "buy_1": swing_data["buy_levels"][0]["price"],
-                    "buy_2": swing_data["buy_levels"][1]["price"],
-                    "sell_1": swing_data["sell_levels"][0]["price"],
-                    "sell_2": swing_data["sell_levels"][1]["price"],
-                    "risk_defense_price": swing_data["risk_defense_price"],
-                    "pos_6m": swing_data["range_stats"]["pos_6m"],
-                    "pos_12m": swing_data["range_stats"]["pos_12m"],
-                    "gap20_pct": swing_data["moving_averages"]["gap20_pct"],
-                    "supply_summary": swing_data["supply"]["summary"],
-                    "tf_3m_summary": (swing_data["intraday_timeframes"].get("3m") or {}).get("summary", ""),
-                },
-                "reviewed": False,
-            }
-
-    candle_by_date = {c["date"]: c for c in candles}
-    review_days = []
-
-    for dt_key in sorted(history.keys(), reverse=True)[:30]:
-        entry = history[dt_key]
-        snap = entry.get("snapshot")
-        if not snap:
+def fetch_indices_and_history():
+    """주요 지수·환율 수집 및 1년 시황 누적"""
+    targets = [
+        ("KOSPI", "https://m.stock.naver.com/api/index/KOSPI/basic"),
+        ("KOSDAQ", "https://m.stock.naver.com/api/index/KOSDAQ/basic"),
+        ("코스피200 선물", "https://m.stock.naver.com/api/index/KPI200/basic"),
+        ("원/달러 환율", "https://m.stock.naver.com/api/marketindex/exchange/FX_USDKRW"),
+        ("나스닥 100 선물", "https://api.stock.naver.com/index/.NDX/basic"),
+        ("DOW JONES", "https://api.stock.naver.com/index/.DJI/basic"),
+        ("NASDAQ", "https://api.stock.naver.com/index/.IXIC/basic"),
+        ("S&P 500", "https://api.stock.naver.com/index/.INX/basic"),
+    ]
+    items = []
+    for name, url in targets:
+        try:
+            r = requests.get(url, headers=HEADERS, timeout=8)
+            if r.status_code != 200:
+                continue
+            j = r.json()
+            px = j.get("closePrice") or j.get("calcPrice") or "-"
+            rt_raw = str(j.get("fluctuationsRatio") or "0").replace(",", "").replace("%", "")
+            rt_num = float(rt_raw or 0.0)
+            sign = "+" if rt_num > 0 else ""
+            items.append({
+                "name": name,
+                "price": str(px),
+                "rate": f"{sign}{rt_num:.2f}%",
+                "rate_num": round(rt_num, 2),
+            })
+        except Exception:
             continue
 
-        future_dates = sorted([d for d in candle_by_date.keys() if d >= dt_key])
-        if not future_dates:
-            continue
-        if dt_key == today_str and not session["is_after_close"]:
-            continue
+    save_json(os.path.join(DATA_DIR, "indices.json"), {
+        "updated_at": now_kst().strftime("%Y-%m-%d %H:%M:%S"),
+        "items": items,
+    })
 
-        eval_slice = [candle_by_date[d] for d in future_dates[:5]]
-        ref_p = int(snap["ref_price"])
-        latest_bar = eval_slice[-1]
+    mkt_hist_path = os.path.join(DATA_DIR, "market_history_1y.json")
+    mkt_hist = load_json(mkt_hist_path, {"items": []})
+    today_s = now_kst().strftime("%Y-%m-%d")
+    by_dt = {x["date"]: x for x in mkt_hist.get("items", []) if x.get("date")}
+    by_dt[today_s] = {"date": today_s, "indices": items}
+    sorted_m = [by_dt[d] for d in sorted(by_dt.keys())[-365:]]
+    save_json(mkt_hist_path, {
+        "updated_at": now_kst().strftime("%Y-%m-%d %H:%M:%S"),
+        "count": len(sorted_m),
+        "items": sorted_m,
+    })
+    log(f"[MKT-1Y-SYNC] 시장 시황 히스토리 누적 완료 -> {len(sorted_m)}일")
 
-        period_high = max(int(x["high"]) for x in eval_slice)
-        period_low = min(int(x["low"]) for x in eval_slice)
-        latest_close = int(latest_bar["close"])
 
-        high_pct = round((period_high - ref_p) / max(1, ref_p) * 100.0, 2)
-        low_pct = round((period_low - ref_p) / max(1, ref_p) * 100.0, 2)
-        close_pct = round((latest_close - ref_p) / max(1, ref_p) * 100.0, 2)
+def fetch_dart_and_news():
+    """DART 삼성전자 공시 + 삼성전자·반도체·거시 핵심 뉴스 필터링 수집"""
+    news_items = []
 
-        act = snap["action_code"]
-        buy1 = int(snap["buy_1"])
-        sell1 = int(snap["sell_1"])
-        def_px = int(snap["risk_defense_price"])
+    if DART_API_KEY:
+        try:
+            bgn = (now_kst() - timedelta(days=30)).strftime("%Y%m%d")
+            end = now_kst().strftime("%Y%m%d")
+            dart_url = (
+                f"https://opendart.fss.or.kr/api/list.json?crtfc_key={DART_API_KEY}"
+                f"&corp_code=00126380&bgn_de={bgn}&end_de={end}&page_count=10"
+            )
+            rd = requests.get(dart_url, timeout=10).json()
+            for row in rd.get("list", [])[:6]:
+                r_dt = row.get("rcept_dt", "")
+                dt_disp = f"{r_dt[4:6]}/{r_dt[6:8]}" if len(r_dt) == 8 else r_dt
+                rcp_no = row.get("rcept_no", "")
+                news_items.append({
+                    "source": "DART 공시",
+                    "time": dt_disp,
+                    "title": row.get("report_nm", ""),
+                    "summary": row.get("flr_nm", "삼성전자"),
+                    "url": f"https://dart.fss.or.kr/dsaf001/main.do?rcpNo={rcp_no}" if rcp_no else "",
+                })
+            log(f"[DART-DBG] 삼성전자 최근 공시 {len(news_items)}건 수집")
+        except Exception as e:
+            log(f"[DART-WARN] 공시 수집 예외: {e}")
 
-        is_failed = False
-        fail_reason_detail = ""
+    # 삼성전자·반도체·메모리·거시 관련 키워드만 선별
+    allow_kws = ("삼성전자", "삼성", "반도체", "HBM", "파운드리", "메모리", "D램", "낸드", "코스피", "외국인", "환율", "연준", "FOMC", "엔비디아", "TSMC", "SK하이닉스")
+    try:
+        q = urllib.parse.quote("삼성전자 반도체")
+        n_url = f"https://m.stock.naver.com/api/news/stock/{STOCK_CODE}?pageSize=30&page=1"
+        rn = requests.get(n_url, headers=HEADERS, timeout=10)
+        if rn.status_code == 200:
+            j_news = rn.json()
+            raw_list = j_news if isinstance(j_news, list) else j_news.get("items", [])
+            seen_titles = set()
+            for art in raw_list:
+                title = BeautifulSoup(str(art.get("tit") or art.get("title") or ""), "html.parser").get_text().strip()
+                body = BeautifulSoup(str(art.get("subcontent") or art.get("summary") or ""), "html.parser").get_text().strip()
+                if not title or title in seen_titles:
+                    continue
+                if not any(k in (title + " " + body) for k in allow_kws):
+                    continue
+                seen_titles.add(title)
+                office = art.get("ohnm") or art.get("officeName") or "속보"
+                dt_raw = str(art.get("dt") or "")
+                t_disp = f"{dt_raw[8:10]}:{dt_raw[10:12]}" if len(dt_raw) >= 12 else dt_raw
+                oid = art.get("oid", "")
+                aid = art.get("aid", "")
+                link = f"https://n.news.naver.com/mnews/article/{oid}/{aid}" if (oid and aid) else ""
+                news_items.append({
+                    "source": office,
+                    "time": t_disp,
+                    "title": title,
+                    "summary": body[:110],
+                    "url": link,
+                })
+                if len(news_items) >= 20:
+                    break
+    except Exception as e:
+        log(f"[NEWS-WARN] 뉴스 수집 예외: {e}")
 
-        if act == "ACCUMULATE_BUY":
-            if period_low <= def_px:
-                is_failed = True
-                verdict_tag = "FAIL_BREAKDOWN"
-                verdict_label = f"❌ 예측실패 (지지이탈 {low_pct:+.2f}%)"
-                fail_reason_detail = (
-                    f"분할매수 구간(매수점수 {snap['buy_score']}점)으로 판정했으나, "
-                    f"1차 매수가({buy1:,}원)를 넘어 방어선({def_px:,}원)까지 저점({period_low:,}원, {low_pct:+.2f}%)이 밀렸음."
-                )
-            elif period_low <= buy1 and latest_close > buy1:
-                verdict_tag = "HIT_BUY_REBOUND"
-                verdict_label = f"✅ 적중 (1차분할매수 체결 후 반등 {close_pct:+.2f}%)"
-            elif close_pct >= 1.0:
-                verdict_tag = "HIT_UPTREND"
-                verdict_label = f"✅ 적중 (저점매수 유효 · 추세상승 {close_pct:+.2f}%)"
-            else:
-                is_failed = (close_pct <= -2.5)
-                verdict_tag = "FAIL_WEAK_BOUNCE" if is_failed else "HOLDING_PROGRESS"
-                verdict_label = (
-                    f"❌ 예측실패 (반등실패 하락 {close_pct:+.2f}%)"
-                    if is_failed
-                    else f"⏳ 스윙진행중 ({len(eval_slice)}일차 {close_pct:+.2f}%)"
-                )
-                if is_failed:
-                    fail_reason_detail = (
-                        f"저점 분할매수를 권고했으나 반등 없이 종가 기준 {close_pct:+.2f}% 추가 하락함. "
-                        f"당시 20일선 이격({snap['gap20_pct']:+.2f}%)과 수급({snap['supply_summary']}) 필터 보완 필요."
-                    )
+    save_json(os.path.join(DATA_DIR, "news.json"), {
+        "updated_at": now_kst().strftime("%Y-%m-%d %H:%M:%S"),
+        "count": len(news_items),
+        "items": news_items,
+    })
+    log(f"[NEWS-DBG] 삼성전자 중심 공시·뉴스 수집 완료 -> {len(news_items)}건")
 
-        elif act == "PARTIAL_TAKE_PROFIT":
-            if period_high >= sell1 and latest_close < period_high * 0.99:
-                verdict_tag = "HIT_PARTIAL_SELL"
-                verdict_label = f"✅ 적중 (1차일부익절 {sell1:,}원 도달 후 눌림)"
-            elif close_pct >= 3.5:
-                is_failed = True
-                verdict_tag = "FAIL_EARLY_SELL"
-                verdict_label = f"❌ 예측실패 (조기익절 · 추가급등 {close_pct:+.2f}%)"
-                fail_reason_detail = (
-                    f"고점 일부익절(매도점수 {snap['sell_score']}점) 신호를 냈으나, "
-                    f"이후 강세 돌파가 이어지며 {close_pct:+.2f}% 추가 상승함. 강세장 익절 기준 상향 검토 필요."
-                )
-            else:
-                verdict_tag = "HIT_RESISTANCE"
-                verdict_label = f"✅ 적중 (상단 저항 확인 · 종가 {close_pct:+.2f}%)"
 
-        else:  # HOLD_AND_GRID
-            if period_low <= buy1 and period_high >= sell1:
-                verdict_tag = "HIT_BOTH_GRID"
-                verdict_label = "✅ 양방향 그리드 적중 (매수·일부익절 동시 도달)"
-            elif period_low <= def_px:
-                is_failed = True
-                verdict_tag = "FAIL_GRID_DROP"
-                verdict_label = f"❌ 예측실패 (박스하단 붕괴 {low_pct:+.2f}%)"
-                fail_reason_detail = (
-                    f"중립 홀딩·그리드 대기 중 방어선({def_px:,}원) 하향 이탈({low_pct:+.2f}%). "
-                    "하락 추세 전환 조기 감지 가중치 보강 필요."
-                )
-            else:
-                verdict_tag = "HIT_GRID_HOLD"
-                verdict_label = f"✅ 스윙유지 ({len(eval_slice)}일차 {close_pct:+.2f}%)"
+def update_swing_history_and_review(swing_data, daily_bars):
+    """
+    동일 거래일 스냅샷에 초기 0값(외국인 0주·분봉 0봉)이 들어있던 경우 최신 수급·분봉 데이터로 덮어쓰기 갱신하고,
+    장기 스윙 추적 복기 및 AI 공유 멘트 생성
+    """
+    hist_path = os.path.join(DATA_DIR, "samsung_swing_history.json")
+    hist = load_json(hist_path, {"items": []})
+    items = hist.get("items", [])
 
-        pos12_txt = f"1년위치 {snap.get('pos_12m', snap['pos_6m']):.1f}% · " if "pos_12m" in snap else ""
-        ai_share_prompt = (
-            f"================ [삼성전자(005930) 장기스윙 복기 리포트 · {dt_key}] ================\n"
-            f"1. 당시 판단: {snap['action_badge']} (기준가 {ref_p:,}원 | 매수점수 {snap['buy_score']}점 / 매도점수 {snap['sell_score']}점)\n"
-            f"2. 설정 구간: 1차분할매수 {buy1:,}원 / 2차 {int(snap['buy_2']):,}원 | 1차일부익절 {sell1:,}원 / 2차 {int(snap['sell_2']):,}원 | 방어선 {def_px:,}원\n"
-            f"3. 당시 지표: {pos12_txt}6개월위치 {snap['pos_6m']:.1f}% | 20일선이격 {snap['gap20_pct']:+.2f}% | {snap['supply_summary']}\n"
-            f"4. 분봉 흐름: {snap['tf_3m_summary']}\n"
-            f"5. 실제 결과({len(eval_slice)}영업일 추적): 고가 {period_high:,}원({high_pct:+.2f}%) · 저가 {period_low:,}원({low_pct:+.2f}%) · 최근종가 {latest_close:,}원({close_pct:+.2f}%)\n"
-            f"6. 최종 판정: {verdict_label}\n"
-            + (f"7. 실패 원인 분석: {fail_reason_detail}\n" if fail_reason_detail else "")
-            + "==================================================================================\n"
-            + "[AI 요청사항] 위 삼성전자 장기 스윙·분할 매수/매도 복기 데이터를 바탕으로, 분할 간격(step_unit)·매수/매도 점수 기준선·수급/분봉 필터 중 무엇을 어떻게 수정할지 제안해 주세요."
-        )
+    td = swing_data["trade_date"]
+    sup = swing_data["supply"]
+    tf3 = swing_data["intraday_timeframes"].get("3m", {})
+    b_lv = swing_data["buy_levels"]
+    s_lv = swing_data["sell_levels"]
 
-        entry["reviewed"] = True
-        history[dt_key] = entry
-
-        review_days.append({
-            "date": dt_key,
-            "code": TARGET_CODE,
-            "name": TARGET_NAME,
-            "action_badge": snap["action_badge"],
-            "ref_price": ref_p,
-            "buy_1": buy1,
-            "sell_1": sell1,
-            "high": period_high,
-            "low": period_low,
-            "close": latest_close,
-            "high_pct": high_pct,
-            "low_pct": low_pct,
-            "close_pct": close_pct,
-            "is_failed": is_failed,
-            "verdict_tag": verdict_tag,
-            "verdict_label": verdict_label,
-            "fail_reason": fail_reason_detail,
-            "ai_share_prompt": ai_share_prompt,
-        })
-
-    save_json("samsung_swing_history.json", history)
-
-    fail_cnt = sum(1 for x in review_days if x["is_failed"])
-    tot_cnt = len(review_days)
-    hit_cnt = tot_cnt - fail_cnt
-    win_rate = round((hit_cnt / tot_cnt * 100.0), 1) if tot_cnt > 0 else 0.0
-
-    return {
-        "updated_at": session["updated_at"],
-        "today_str": today_str,
-        "last_trade_date": last_trade_date,
-        "is_open_day": session["is_open_day"],
-        "is_after_close": session["is_after_close"],
-        "total_reviewed": tot_cnt,
-        "hit_count": hit_cnt,
-        "fail_count": fail_cnt,
-        "win_rate": win_rate,
-        "status_msg": f"삼성전자(005930) 장기 스윙 복기 {tot_cnt}건 (적중 {hit_cnt} · 실패 {fail_cnt} · 적중률 {win_rate:.1f}%)",
-        "items": review_days,
+    new_snap = {
+        "date": td,
+        "price": swing_data["price"],
+        "buy_score": swing_data["buy_score"],
+        "sell_score": swing_data["sell_score"],
+        "action_badge": swing_data["action_badge"],
+        "b1": b_lv[0]["price"],
+        "b2": b_lv[1]["price"],
+        "s1": s_lv[0]["price"],
+        "s2": s_lv[1]["price"],
+        "defense": swing_data["defense_price"],
+        "pos_6m": swing_data["range_stats"]["pos_6m"],
+        "ma20_gap": swing_data["moving_averages"]["ma20_gap_pct"],
+        "frgn_net": sup["frgn_net"],
+        "orgn_net": sup["orgn_net"],
+        "tf3_summary": tf3.get("summary", ""),
+        "tf3_bars": tf3.get("bar_count", 0),
     }
+
+    replaced = False
+    for idx, old in enumerate(items):
+        if old.get("date") == td:
+            # 기존 스냅샷에 수급/분봉이 0이었거나 오늘 최신 실행이면 최신값으로 덮어쓰기
+            items[idx] = new_snap
+            replaced = True
+            break
+    if not replaced:
+        items.append(new_snap)
+
+    items = sorted(items, key=lambda x: x.get("date", ""))[-90:]
+    save_json(hist_path, {"updated_at": swing_data["updated_at"], "items": items})
+
+    bar_by_date = {b["date"]: b for b in daily_bars}
+    latest_close = daily_bars[-1]["close"]
+    latest_high = daily_bars[-1]["high"]
+    latest_low = daily_bars[-1]["low"]
+
+    win_cnt = 0
+    loss_cnt = 0
+    for sn in items:
+        s_dt = sn["date"]
+        after_bars = [b for b in daily_bars if b["date"] >= s_dt]
+        if not after_bars:
+            continue
+        max_h = max(b["high"] for b in after_bars)
+        min_l = min(b["low"] for b in after_bars)
+        if max_h >= sn["s1"]:
+            win_cnt += 1
+        elif min_l < sn["defense"]:
+            loss_cnt += 1
+
+    total_cnt = len(items)
+    win_rate = round((win_cnt / total_cnt) * 100.0, 1) if total_cnt > 0 else 0.0
+
+    # 최신 스냅샷 기준 AI 공유 복기 멘트
+    cur_sn = items[-1]
+    after_cur = [b for b in daily_bars if b["date"] >= cur_sn["date"]]
+    tr_h = max((b["high"] for b in after_cur), default=latest_high)
+    tr_l = min((b["low"] for b in after_cur), default=latest_low)
+    base_p = max(1, cur_sn["price"])
+    h_pct = (tr_h - base_p) / base_p * 100.0
+    l_pct = (tr_l - base_p) / base_p * 100.0
+    c_pct = (latest_close - base_p) / base_p * 100.0
+
+    if tr_h >= cur_sn["s1"]:
+        verdict_txt = f"🎯 1차 일부익절({cur_sn['s1']:,}원) 도달 성공"
+    elif tr_l < cur_sn["defense"]:
+        verdict_txt = f"⚠️ 방어선({cur_sn['defense']:,}원) 이탈 — 예측 실패 복기 대상"
+    else:
+        verdict_txt = f"⏳ 스윙진행중 ({len(after_cur)}일차 {c_pct:+.2f}%)"
+
+    ai_prompt = "
+".join([
+        f"================ [삼성전자(005930) 장기스윙 복기 리포트 · {cur_sn['date']}] ================",
+        f"1. 당시 판단: {cur_sn['action_badge']} (기준가 {base_p:,}원 | 매수점수 {cur_sn['buy_score']}점 / 매도점수 {cur_sn['sell_score']}점)",
+        f"2. 설정 구간: 1차분할매수 {cur_sn['b1']:,}원 / 2차 {cur_sn['b2']:,}원 | 1차일부익절 {cur_sn['s1']:,}원 / 2차 {cur_sn['s2']:,}원 | 방어선 {cur_sn['defense']:,}원",
+        f"3. 당시 지표: 6개월위치 {cur_sn['pos_6m']:.1f}% | 20일선이격 {cur_sn['ma20_gap']:+.2f}% | 외국인 {cur_sn['frgn_net']:+,}주 · 기관 {cur_sn['orgn_net']:+,}주",
+        f"4. 분봉 흐름: {cur_sn['tf3_summary']} ({cur_sn['tf3_bars']}봉)",
+        f"5. 실제 결과({len(after_cur)}영업일 추적): 고가 {tr_h:,}원({h_pct:+.2f}%) · 저가 {tr_l:,}원({l_pct:+.2f}%) · 최근종가 {latest_close:,}원({c_pct:+.2f}%)",
+        f"6. 최종 판정: {verdict_txt}",
+        "==================================================================================",
+        "[AI 요청사항] 위 삼성전자 장기 스윙·분할 매수/매도 복기 데이터를 바탕으로, 분할 간격·매수/매도 점수 기준선·수급/분봉 필터 중 무엇을 어떻게 수정할지 제안해 주세요."
+    ])
+
+    save_json(os.path.join(DATA_DIR, "review.json"), {
+        "updated_at": swing_data["updated_at"],
+        "summary": {
+            "total": total_cnt,
+            "win": win_cnt,
+            "loss": loss_cnt,
+            "winRate": win_rate,
+        },
+        "briefing": f"삼성전자(005930) 장기 스윙 복기 {total_cnt}건 (적중 {win_cnt} · 실패 {loss_cnt} · 적중률 {win_rate}%)",
+        "ai_share_prompt": ai_prompt,
+    })
 
 
 def main():
-    log("=== 삼성전자(005930) 무IP 공개API · 1년치 누적 · 장기 스윙 · 분할 매수/매도 수집 시작 (v28) ===")
+    log("=== 삼성전자(005930) 무IP 공개API · 1년치 누적 · 현실적 장기스윙 분할 매수/매도 수집 시작 (v29) ===")
+    daily_bars = fetch_samsung_daily_1y()
+    if not daily_bars:
+        log("[ERROR] 일봉 데이터가 비어 있어 중단합니다.")
+        return
 
-    # 1) 오늘 기준 이전 최소 1년치 삼성전자 일봉 확보 & 누적 저장 (IP 제한 없음)
-    candles_1y = sync_samsung_1y_daily_history()
-    session = detect_market_session(candles_1y)
+    trade_ymd = daily_bars[-1]["date"].replace("-", "")
+    quote_info = fetch_realtime_quote_and_supply()
+    bars_1m = fetch_intraday_1m_bars(trade_ymd)
+    tf_signals = build_timeframe_signals(bars_1m)
 
-    # 2) 실시간 지수 + 오늘 기준 이전 최소 1년치 시장 시황 히스토리 확보 & 누적 저장
-    indices = fetch_indices()
-    sync_market_1y_history(indices)
+    swing_data = build_realistic_swing_plan(daily_bars, quote_info, tf_signals)
+    save_json(os.path.join(DATA_DIR, "samsung_swing.json"), swing_data)
 
-    # 3) 네이버 증권 1분봉(1·3·5·10분 집계) + 호가·외국인/기관 수급 + DART 공시 + 삼성·반도체 속보
-    target_ymd = session["last_trade_date"].replace("-", "")
-    raw_1m = fetch_samsung_1m_candles_naver(target_ymd=target_ymd)
-    supply = fetch_samsung_supply_and_hoga_naver(target_ymd=target_ymd)
-    dart_list = fetch_dart_samsung_disclosures()
-    news_list = fetch_samsung_news()
-
-    # 4) 삼성전자 장기 스윙 분할 매수/매도 및 AI 복기 멘트 산출
-    swing_data = analyze_samsung_long_swing(
-        candles=candles_1y,
-        raw_1m=raw_1m,
-        supply=supply,
-        indices=indices,
-        news_list=news_list,
-        dart_list=dart_list,
-        session=session,
-    )
-    review_payload = update_samsung_swing_review(swing_data, candles_1y, session)
-
-    save_json("indices.json", {"updated_at": session["updated_at"], "items": indices})
-    save_json("samsung_swing.json", swing_data or {})
-    save_json("news.json", {"updated_at": session["updated_at"], "items": news_list})
-    save_json("review.json", review_payload)
-    log("=== 삼성전자(005930) 전용 데이터 생성 완료 (무IP 공개API 정상 동작) ===")
+    fetch_indices_and_history()
+    fetch_dart_and_news()
+    update_swing_history_and_review(swing_data, daily_bars)
+    log("=== 삼성전자(005930) 전용 데이터 생성 완료 (v29 현실적 분할그리드 적용) ===")
 
 
 if __name__ == "__main__":
