@@ -315,9 +315,8 @@ def build_realistic_swing_plan(daily_bars, quote_info, tf_signals):
         for b in daily_bars[-20:]
     ]
     avg_range_20d = sum(ranges_20) / len(ranges_20) if ranges_20 else 3.5
-    step_pct = max(2.2, min(4.2, avg_range_20d * 0.65))  # 1단계당 약 2.5% ~ 3.8% 간격
+    step_pct = max(2.2, min(4.2, avg_range_20d * 0.65))
 
-    # === 현실적인 4단계 분할 매수선 (현재가 기준 -2.5% ~ -12% 범위 내외) ===
     b1_raw = min(cur_price * (1.0 - step_pct * 0.75 / 100.0), max(low_1m * 1.015, cur_price * 0.975))
     b1_px = round_krx_tick(b1_raw)
     if b1_px >= cur_price:
@@ -375,7 +374,6 @@ def build_realistic_swing_plan(daily_bars, quote_info, tf_signals):
         },
     ]
 
-    # === 현실적인 4단계 일부 분할 매도선 (현재가 기준 +5% ~ +35% 균등 단계) ===
     s1_raw = max(cur_price * 1.05, ma20 if ma20 > cur_price * 1.02 else cur_price * 1.055)
     s1_px = round_krx_tick(s1_raw)
 
@@ -427,7 +425,6 @@ def build_realistic_swing_plan(daily_bars, quote_info, tf_signals):
         },
     ]
 
-    # 매수/매도 점수 산출 (외국인 대규모 순매도 보정 반영)
     ma20_gap = ((cur_price - ma20) / max(1, ma20)) * 100.0
     buy_score = 50
     sell_score = 50
@@ -447,7 +444,7 @@ def build_realistic_swing_plan(daily_bars, quote_info, tf_signals):
     frgn_net = quote_info["frgn_net"]
     orgn_net = quote_info["orgn_net"]
     if frgn_net <= -2000000:
-        buy_score -= 12  # 외국인 대량 매도 시 성급한 추격/물타기 자제 보정
+        buy_score -= 12
     elif frgn_net >= 500000:
         buy_score += 8
 
@@ -603,10 +600,8 @@ def fetch_dart_and_news():
         except Exception as e:
             log(f"[DART-WARN] 공시 수집 예외: {e}")
 
-    # 삼성전자·반도체·메모리·거시 관련 키워드만 선별
     allow_kws = ("삼성전자", "삼성", "반도체", "HBM", "파운드리", "메모리", "D램", "낸드", "코스피", "외국인", "환율", "연준", "FOMC", "엔비디아", "TSMC", "SK하이닉스")
     try:
-        q = urllib.parse.quote("삼성전자 반도체")
         n_url = f"https://m.stock.naver.com/api/news/stock/{STOCK_CODE}?pageSize=30&page=1"
         rn = requests.get(n_url, headers=HEADERS, timeout=10)
         if rn.status_code == 200:
@@ -684,7 +679,6 @@ def update_swing_history_and_review(swing_data, daily_bars):
     replaced = False
     for idx, old in enumerate(items):
         if old.get("date") == td:
-            # 기존 스냅샷에 수급/분봉이 0이었거나 오늘 최신 실행이면 최신값으로 덮어쓰기
             items[idx] = new_snap
             replaced = True
             break
@@ -694,7 +688,6 @@ def update_swing_history_and_review(swing_data, daily_bars):
     items = sorted(items, key=lambda x: x.get("date", ""))[-90:]
     save_json(hist_path, {"updated_at": swing_data["updated_at"], "items": items})
 
-    bar_by_date = {b["date"]: b for b in daily_bars}
     latest_close = daily_bars[-1]["close"]
     latest_high = daily_bars[-1]["high"]
     latest_low = daily_bars[-1]["low"]
@@ -716,7 +709,6 @@ def update_swing_history_and_review(swing_data, daily_bars):
     total_cnt = len(items)
     win_rate = round((win_cnt / total_cnt) * 100.0, 1) if total_cnt > 0 else 0.0
 
-    # 최신 스냅샷 기준 AI 공유 복기 멘트
     cur_sn = items[-1]
     after_cur = [b for b in daily_bars if b["date"] >= cur_sn["date"]]
     tr_h = max((b["high"] for b in after_cur), default=latest_high)
@@ -733,8 +725,7 @@ def update_swing_history_and_review(swing_data, daily_bars):
     else:
         verdict_txt = f"⏳ 스윙진행중 ({len(after_cur)}일차 {c_pct:+.2f}%)"
 
-    ai_prompt = "
-".join([
+    ai_prompt = "\n".join([
         f"================ [삼성전자(005930) 장기스윙 복기 리포트 · {cur_sn['date']}] ================",
         f"1. 당시 판단: {cur_sn['action_badge']} (기준가 {base_p:,}원 | 매수점수 {cur_sn['buy_score']}점 / 매도점수 {cur_sn['sell_score']}점)",
         f"2. 설정 구간: 1차분할매수 {cur_sn['b1']:,}원 / 2차 {cur_sn['b2']:,}원 | 1차일부익절 {cur_sn['s1']:,}원 / 2차 {cur_sn['s2']:,}원 | 방어선 {cur_sn['defense']:,}원",
@@ -782,3 +773,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
