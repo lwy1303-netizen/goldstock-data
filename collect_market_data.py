@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-삼성전자(005930) 전용 1년치 누적 · 장기 스윙 · 현실적 분할 매수/매도 수집기 (v29.3 뉴스 링크/시각 복구 + 무키 DART 공시 연동)
+삼성전자(005930) 전용 1년치 누적 · 장기 스윙 · 현실적 분할 매수/매도 수집기 (v29.4 뉴스 영구누적 + 핵심필터 + 공시보완)
 - 네이버 검색("삼성전자 주가") 및 네이버 금융 KRX 정규장 기준 체결가(174,800원 등) 우선 반영 + NXT 애프터마켓 시세 보조 기록
-- 네이버 모바일 종목 뉴스 API의 officeId / articleId / link / datetime 필드를 정확히 추출하여 모든 뉴스 클릭 시 원문 이동 보장
-- DART_API_KEY가 없어도 네이버 금융 삼성전자 전자공시 목록을 자동 수집해 뉴스·공시 상단에 배치
+- 뉴스·공시 영구 누적 저장: 매 실행 시 이전 수집 기사(data/news_archive.json)를 지우지 않고 누적 병합(중복 제거, 최신순 정렬, 최대 500건 보관)
+- 삼성전자·반도체·메모리·거시 핵심 뉴스 필터 적용 및 무관한 앱·생활 통계 기사 제외
+- 무키 전자공시 자동 수집 + 뉴스 원문 링크/시각 100% 연결
 """
 
 import json
@@ -625,12 +626,43 @@ def fetch_indices_and_history():
     log(f"[MKT-1Y-SYNC] 시장 시황 히스토리 누적 완료 -> {len(sorted_m)}일")
 
 
+def is_relevant_samsung_news(title, body):
+    """삼성전자 주가·실적·반도체·거시 관련 기사만 선별하고 무관한 앱/생활 통계 기사 제외"""
+    t = title or ""
+    tb = (title or "") + " " + (body or "")
+
+    block_title_kws = ("용돈벌이", "앱테크", "캐시워크", "틱톡", "테무", "당근", "숏폼", "은퇴 교사", "걸음 수")
+    if any(bk in t for bk in block_title_kws):
+        return False
+
+    core_title_kws = (
+        "삼성전자", "삼성", "반도체", "HBM", "파운드리", "메모리", "D램", "낸드",
+        "갤럭시", "이재용", "엔비디아", "TSMC", "SK하이닉스", "코스피", "외국인", "환율", "실적"
+    )
+    if any(ck in t for ck in core_title_kws):
+        return True
+
+    # 제목에 직접 없더라도 본문에 삼성전자/반도체 핵심 주제가 명확히 있는 경우만 허용
+    if ("삼성전자" in tb or "반도체" in tb or "HBM" in tb) and not any(bk in tb for bk in block_title_kws):
+        return True
+
+    return False
+
+
 def fetch_dart_and_news():
     """
-    1) DART 공시 (DART_API_KEY가 있으면 OpenDART, 없으면 네이버 금융 삼성전자 전자공시 목록 자동 수집)
-    2) 네이버 모바일 종목 뉴스 API의 officeId/articleId/link/datetime 정확한 파싱으로 원문 링크 100% 연결
+    1) 공시 + 삼성전자 핵심 뉴스 수집
+    2) data/news_archive.json에 영구 누적 저장 (이전 뉴스 삭제하지 않고 누적 병합, 최대 500건 유지)
     """
-    news_items = []
+    archive_path = os.path.join(DATA_DIR, "news_archive.json")
+    prev_archive = load_json(archive_path, {"items": []})
+    archived_map = {}
+    for old_n in prev_archive.get("items", []):
+        k = (old_n.get("title") or "").strip()
+        if k:
+            archived_map[k] = old_n
+
+    fresh_items = []
 
     if DART_API_KEY:
         try:
@@ -641,13 +673,14 @@ def fetch_dart_and_news():
                 f"&corp_code=00126380&bgn_de={bgn}&end_de={end}&page_count=10"
             )
             rd = requests.get(dart_url, timeout=10).json()
-            for row in rd.get("list", [])[:5]:
+            for row in rd.get("list", [])[:6]:
                 r_dt = row.get("rcept_dt", "")
                 dt_disp = f"{r_dt[4:6]}/{r_dt[6:8]}" if len(r_dt) == 8 else r_dt
                 rcp_no = row.get("rcept_no", "")
-                news_items.append({
+                fresh_items.append({
                     "source": "DART 공시",
                     "time": dt_disp,
+                    "ts_key": r_dt or now_kst().strftime("%Y%m%d%H%M"),
                     "title": row.get("report_nm", ""),
                     "summary": row.get("flr_nm", "삼성전자"),
                     "url": f"https://dart.fss.or.kr/dsaf001/main.do?rcpNo={rcp_no}" if rcp_no else "",
@@ -655,43 +688,43 @@ def fetch_dart_and_news():
         except Exception as e:
             log(f"[DART-WARN] OpenDART 공시 수집 예외: {e}")
 
-    # DART 키가 없거나 0건이면 네이버 금융 삼성전자 전자공시 페이지에서 직접 수집
-    if not news_items:
+    # 네이버 금융 종목토론·공시 페이지에서 공시 항목 보완 수집
+    if not any(x.get("source") == "DART 공시" for x in fresh_items):
         try:
             n_disc_url = f"https://finance.naver.com/item/news_notice.naver?code={STOCK_CODE}&page=1"
             r_disc = requests.get(n_disc_url, headers=HEADERS, timeout=10)
             if r_disc.status_code == 200:
                 soup_d = BeautifulSoup(r_disc.text, "html.parser")
-                for tr in soup_d.select("table.type6 tbody tr"):
-                    a_tag = tr.select_one("td.title a")
+                for tr in soup_d.select("table tr"):
+                    a_tag = tr.select_one("td.title a") or tr.select_one("a[href*='news_read']") or tr.select_one("a[href*='dart']")
                     if not a_tag:
                         continue
                     d_title = a_tag.get_text().strip()
                     href = a_tag.get("href", "").strip()
                     if href.startswith("/"):
                         href = "https://finance.naver.com" + href
-                    info_td = tr.select_one("td.info")
-                    date_td = tr.select_one("td.date")
-                    flr = info_td.get_text().strip() if info_td else "삼성전자"
-                    dt_txt = date_td.get_text().strip() if date_td else ""
-                    if len(dt_txt) >= 10:
-                        dt_txt = dt_txt[5:10].replace(".", "/")
+                    tds = tr.select("td")
+                    flr = tds[1].get_text().strip() if len(tds) > 1 else "삼성전자"
+                    dt_txt = tds[-1].get_text().strip() if len(tds) > 2 else ""
+                    digits_d = re.sub(r"\D", "", dt_txt)
+                    t_disp = f"{digits_d[4:6]}/{digits_d[6:8]}" if len(digits_d) >= 8 else dt_txt
                     if d_title:
-                        news_items.append({
+                        fresh_items.append({
                             "source": "전자공시",
-                            "time": dt_txt,
+                            "time": t_disp,
+                            "ts_key": digits_d or now_kst().strftime("%Y%m%d%H%M"),
                             "title": d_title,
                             "summary": flr,
                             "url": href,
                         })
-                    if len(news_items) >= 4:
+                    if len([x for x in fresh_items if x.get("source") == "전자공시"]) >= 5:
                         break
         except Exception as e:
-            log(f"[DISC-WARN] 네이버 공시 수집 예외: {e}")
+            log(f"[DISC-WARN] 공시 보완 수집 예외: {e}")
 
-    seen_titles = {x["title"] for x in news_items}
+    seen_titles = {x["title"] for x in fresh_items}
     try:
-        n_url = f"https://m.stock.naver.com/api/news/stock/{STOCK_CODE}?pageSize=25&page=1"
+        n_url = f"https://m.stock.naver.com/api/news/stock/{STOCK_CODE}?pageSize=30&page=1"
         rn = requests.get(n_url, headers=HEADERS, timeout=10)
         if rn.status_code == 200:
             j_news = rn.json()
@@ -705,10 +738,11 @@ def fetch_dart_and_news():
                     body = BeautifulSoup(str(art.get("subcontent") or art.get("summary") or art.get("body") or ""), "html.parser").get_text().strip()
                     if not title or title in seen_titles:
                         continue
+                    if not is_relevant_samsung_news(title, body):
+                        continue
                     seen_titles.add(title)
                     office = art.get("ohnm") or art.get("officeName") or art.get("press") or "속보"
 
-                    # 시각 파싱 (datetime / dt / regDate 등 다양한 형식 지원)
                     dt_raw = str(art.get("datetime") or art.get("dt") or art.get("regDate") or "").strip()
                     digits = re.sub(r"\D", "", dt_raw)
                     if len(digits) >= 12:
@@ -718,7 +752,6 @@ def fetch_dart_and_news():
                     else:
                         t_disp = dt_raw[:16]
 
-                    # 원문 링크 추출 (직접 URL -> officeId/articleId -> oid/aid -> 네이버 뉴스 검색 폴백)
                     oid = str(art.get("officeId") or art.get("oid") or "").strip()
                     aid = str(art.get("articleId") or art.get("aid") or "").strip()
                     direct_url = str(art.get("link") or art.get("mobileUrl") or art.get("url") or "").strip()
@@ -730,26 +763,56 @@ def fetch_dart_and_news():
                     else:
                         link = f"https://m.search.naver.com/search.naver?where=m_news&query={urllib.parse.quote(title)}"
 
-                    news_items.append({
+                    fresh_items.append({
                         "source": office,
                         "time": t_disp,
+                        "ts_key": digits or now_kst().strftime("%Y%m%d%H%M"),
                         "title": title,
                         "summary": body[:110],
                         "url": link,
                     })
-                    if len(news_items) >= 20:
+                    if len(fresh_items) >= 25:
                         break
-                if len(news_items) >= 20:
+                if len(fresh_items) >= 25:
                     break
     except Exception as e:
         log(f"[NEWS-WARN] 뉴스 수집 예외: {e}")
 
+    # 기존 영구 저장소(news_archive.json)에 새 항목 병합 (기존 항목 유지 + 최신값 갱신)
+    for item in fresh_items:
+        k = (item.get("title") or "").strip()
+        if not k:
+            continue
+        prev = archived_map.get(k)
+        if prev:
+            if not item.get("time") and prev.get("time"):
+                item["time"] = prev["time"]
+            if not item.get("url") and prev.get("url"):
+                item["url"] = prev["url"]
+        archived_map[k] = item
+
+    # 최신순 정렬 후 최대 500건 영구 보관
+    merged_all = sorted(
+        archived_map.values(),
+        key=lambda x: str(x.get("ts_key") or ""),
+        reverse=True,
+    )[:500]
+
+    save_json(archive_path, {
+        "updated_at": now_kst().strftime("%Y-%m-%d %H:%M:%S"),
+        "count": len(merged_all),
+        "items": merged_all,
+    })
+
+    # 대시보드 news.json에는 최신·영구 누적 기사 50건 제공 (기존 기사 사라지지 않고 누적 유지)
+    display_items = merged_all[:50]
     save_json(os.path.join(DATA_DIR, "news.json"), {
         "updated_at": now_kst().strftime("%Y-%m-%d %H:%M:%S"),
-        "count": len(news_items),
-        "items": news_items,
+        "count": len(display_items),
+        "archive_total": len(merged_all),
+        "items": display_items,
     })
-    log(f"[NEWS-DBG] 삼성전자 중심 공시·뉴스 수집 완료 -> {len(news_items)}건")
+    log(f"[NEWS-DBG] 삼성전자 핵심 뉴스 영구누적 완료 -> 화면 {len(display_items)}건 / 전체누적 {len(merged_all)}건")
 
 
 def update_swing_history_and_review(swing_data, daily_bars):
@@ -858,7 +921,7 @@ def update_swing_history_and_review(swing_data, daily_bars):
 
 
 def main():
-    log("=== 삼성전자(005930) KRX 기준가 우선 · 1년치 누적 · 장기스윙 수집 시작 (v29.3) ===")
+    log("=== 삼성전자(005930) KRX 기준가 우선 · 1년치 누적 · 뉴스 영구저장 수집 시작 (v29.4) ===")
     daily_bars = fetch_samsung_daily_1y()
     if not daily_bars:
         log("[ERROR] 일봉 데이터가 비어 있어 중단합니다.")
@@ -875,7 +938,7 @@ def main():
     fetch_indices_and_history()
     fetch_dart_and_news()
     update_swing_history_and_review(swing_data, daily_bars)
-    log("=== 삼성전자(005930) 전용 데이터 생성 완료 (v29.3 뉴스 링크/공시 + KRX 기준가 완료) ===")
+    log("=== 삼성전자(005930) 전용 데이터 생성 완료 (v29.4 뉴스 영구누적 + 핵심필터 완료) ===")
 
 
 if __name__ == "__main__":
