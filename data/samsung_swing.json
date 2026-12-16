@@ -1,0 +1,211 @@
+{
+  "updated_at": "2026-12-16 17:54:01",
+  "trade_date": "2026-12-16",
+  "code": "005930",
+  "name": "삼성전자",
+  "swing_horizon": "며칠 ~ 수개월 장기 스윙 (그리드 분할매수 · 일부 분할매도)",
+  "price": 174400,
+  "change_pct": 1.4,
+  "action_code": "ACCUMULATE_BUY",
+  "action_badge": "🔵 낮을 때 일부 분할매수 구간",
+  "action_desc": "6개월 가격위치 4% · 20일선 이격 -5.0%로 중기 눌림/저평가 영역입니다. 장기 스윙 시드의 15~25%씩 분할 매수하여 평균단가를 낮추기 유리합니다.",
+  "buy_score": 82,
+  "sell_score": 32,
+  "moving_averages": {
+    "ma5": 177560,
+    "ma10": 183340,
+    "ma20": 183550,
+    "ma60": 216000,
+    "ma120": 241262,
+    "gap5_pct": -1.78,
+    "gap20_pct": -4.99,
+    "gap60_pct": -19.26
+  },
+  "range_stats": {
+    "lookback_days": 240,
+    "lookback_months": 12,
+    "high_20d": 210500,
+    "low_20d": 166000,
+    "pos_20d": 18.9,
+    "high_6m": 362500,
+    "low_6m": 166000,
+    "pos_6m": 4.3,
+    "high_12m": 374500,
+    "low_12m": 110400,
+    "pos_12m": 24.2,
+    "avg_range20": 4.89,
+    "vol_ratio20": 0.89
+  },
+  "supply": {
+    "frgn_net": 0,
+    "orgn_net": 0,
+    "pgm_net": 0,
+    "ask_tot": 0,
+    "bid_tot": 0,
+    "hoga_ratio": 0.0,
+    "summary": "외국인 0주 · 기관 0주 · 프로그램 0주 | 호가 매수/매도비 0.00배"
+  },
+  "macro": {
+    "kospi_rt": 0.59,
+    "sox_rt": -0.52,
+    "vix_px": 24.41
+  },
+  "intraday_timeframes": {
+    "1m": {
+      "tf_min": 1,
+      "bar_count": 0,
+      "active_box": null,
+      "up_breakouts": [],
+      "dn_breakouts": [],
+      "latest_ma_signal": null,
+      "pullback_detected": false,
+      "summary": "1분봉 데이터 대기중(0봉)"
+    },
+    "3m": {
+      "tf_min": 3,
+      "bar_count": 0,
+      "active_box": null,
+      "up_breakouts": [],
+      "dn_breakouts": [],
+      "latest_ma_signal": null,
+      "pullback_detected": false,
+      "summary": "3분봉 데이터 대기중(0봉)"
+    },
+    "5m": {
+      "tf_min": 5,
+      "bar_count": 0,
+      "active_box": null,
+      "up_breakouts": [],
+      "dn_breakouts": [],
+      "latest_ma_signal": null,
+      "pullback_detected": false,
+      "summary": "5분봉 데이터 대기중(0봉)"
+    },
+    "10m": {
+      "tf_min": 10,
+      "bar_count": 0,
+      "active_box": null,
+      "up_breakouts": [],
+      "dn_breakouts": [],
+      "latest_ma_signal": null,
+      "pullback_detected": false,
+      "summary": "10분봉 데이터 대기중(0봉)"
+    }
+  },
+  "buy_levels": [
+    {
+      "step": "1차 분할매수 (눌림 1단계)",
+      "price": 166600,
+      "drop_pct": -4.5,
+      "seed_ratio": "시드 20%",
+      "note": "단기 5·10일선 눌림 및 분봉 바가지 반등 확인 구간"
+    },
+    {
+      "step": "2차 분할매수 (지지 2단계)",
+      "price": 156700,
+      "drop_pct": -10.1,
+      "seed_ratio": "시드 25%",
+      "note": "20일선(183,550원) 하단 및 최근 20일 저점권"
+    },
+    {
+      "step": "3차 분할매수 (중기 3단계)",
+      "price": 145000,
+      "drop_pct": -16.9,
+      "seed_ratio": "시드 25%",
+      "note": "60일선(216,000원) 중기 수급 방어선"
+    },
+    {
+      "step": "4차 분할매수 (강한저점 4단계)",
+      "price": 166000,
+      "drop_pct": -4.8,
+      "seed_ratio": "시드 30% (예비현금)",
+      "note": "6개월 저점(166,000원) 방어 구간 · 최종 평단 낮추기"
+    }
+  ],
+  "sell_levels": [
+    {
+      "step": "1차 일부익절 (단기반등)",
+      "price": 186200,
+      "gain_pct": 6.7,
+      "sell_ratio": "보유량 20% 매도",
+      "note": "단기 반등 시 원금 일부 회수 및 재매수 현금 확보"
+    },
+    {
+      "step": "2차 일부익절 (박스상단)",
+      "price": 210500,
+      "gain_pct": 20.7,
+      "sell_ratio": "보유량 25% 매도",
+      "note": "최근 20일 고점(210,500원) 저항 돌파 구간"
+    },
+    {
+      "step": "3차 일부익절 (중기추세)",
+      "price": 213500,
+      "gain_pct": 22.5,
+      "sell_ratio": "보유량 25% 매도",
+      "note": "중기 추세 확장 구간 · 확보 현금으로 다음 눌림 대기"
+    },
+    {
+      "step": "4차 핵심익절 (장기목표)",
+      "price": 348000,
+      "gain_pct": 99.5,
+      "sell_ratio": "보유량 30% (코어물량)",
+      "note": "6개월 전고점(362,500원) 근접 시 코어 물량 차익실현"
+    }
+  ],
+  "risk_defense_price": 161000,
+  "catalysts": [
+    "[DART 12/15] 임원ㆍ주요주주특정증권등소유상황보고서",
+    "[DART 12/09] 최대주주등소유주식변동신고서",
+    "[DART 12/09] 타법인주식및출자증권취득결정"
+  ],
+  "dart_disclosures": [
+    {
+      "date": "12/15",
+      "title": "임원ㆍ주요주주특정증권등소유상황보고서",
+      "flr_nm": "임봉근",
+      "url": "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20261215000185"
+    },
+    {
+      "date": "12/09",
+      "title": "최대주주등소유주식변동신고서",
+      "flr_nm": "삼성전자",
+      "url": "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20261209800598"
+    },
+    {
+      "date": "12/09",
+      "title": "타법인주식및출자증권취득결정",
+      "flr_nm": "삼성전자",
+      "url": "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20261209800008"
+    },
+    {
+      "date": "12/09",
+      "title": "유상증자결정(종속회사의주요경영사항)",
+      "flr_nm": "삼성전자",
+      "url": "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20261209800011"
+    },
+    {
+      "date": "12/09",
+      "title": "타법인주식및출자증권취득결정(종속회사의주요경영사항)",
+      "flr_nm": "삼성전자",
+      "url": "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20261209800009"
+    },
+    {
+      "date": "12/07",
+      "title": "임원ㆍ주요주주특정증권등소유상황보고서",
+      "flr_nm": "한정훈",
+      "url": "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20261207000446"
+    },
+    {
+      "date": "12/07",
+      "title": "조회공시요구(풍문또는보도)에대한답변(미확정)",
+      "flr_nm": "삼성전자",
+      "url": "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20261207800533"
+    },
+    {
+      "date": "12/07",
+      "title": "조회공시요구(풍문또는보도)",
+      "flr_nm": "유가증권시장본부",
+      "url": "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20261207800248"
+    }
+  ]
+}
