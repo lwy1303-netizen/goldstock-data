@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-GoldStockInfo 자동 데이터 수집 및 삼성전자(005930) 전용 장기 스윙 · 분할 매수/매도 · 차트도우미 추격변동 파이프라인 (v25)
+GoldStockInfo 자동 데이터 수집 및 삼성전자(005930) 전용 장기 스윙 · 분할 매수/매도 · 차트도우미 추격변동 파이프라인 (v26)
+- 오늘 날짜 기준 이전 최소 1년치(370일 달력일 / 약 250거래일) 삼성전자 일봉(data/samsung_daily_1y.json) 및
+  주요 시장 지수·환율·반도체지수 시황(data/market_history_1y.json) 초기 백필 + 일별 증분 누적 저장
 - 타깃 단일화: 삼성전자(005930) 주력 · 며칠~수개월 장기 스윙 보유 관점 (당일 강제청산 제거)
-- 그리드 분할 매수/매도 엔진: 240거래일 일봉 추세(5/10/20/60/120이평·중기고저위치·20일진폭) 기반 1~4차 분할 매수 및 일부 분할 매도 구간 산출
+- 그리드 분할 매수/매도 엔진: 1년치 일봉 추세(5/10/20/60/120/200이평·연중고저위치·20일진폭) 기반 1~4차 분할 매수 및 일부 분할 매도 구간 산출
 - 차트도우미 25 로직 이식: 키움 1/3/5/10분봉 박스권·상방돌파·바가지눌림·5/10이평선행신호·호가잔량·외국인/기관/프로그램 수급 정밀 추적
 - 예측 실패 시 AI 공유용 복기 멘트 자동 생성 (원엽 님이 복사하여 바로 개선점 진단 가능)
-- 기존 10개 지수(국내3 + 환율·나스닥선물2 + 해외5), 삼성전자 중심 뉴스·DART 공시, 하위 호환 JSON(picks.json, review.json) 유지
 """
 
 import os
@@ -55,7 +56,8 @@ SAMSUNG_FILTER_KW = [
     "이재용", "갤럭시", "AI칩", "메모리", "코스피", "외국인"
 ]
 
-MAX_CANDLE_COUNT = 240  # 최대 약 12개월(240거래일) 일봉 분석
+BACKFILL_CALENDAR_DAYS = 380  # 오늘 기준 최소 1년치(약 250~260거래일) 확보용 달력 일수
+MAX_CANDLE_COUNT = 260        # 1년(약 250~260거래일) 일봉 분석
 
 # 차트도우미 25 분석 파라미터 이식
 ANALYSIS_TIMEFRAMES = (1, 3, 5, 10)
@@ -144,90 +146,18 @@ def get_kiwoom_token():
     return None
 
 
-def fetch_daily_candles(code: str = TARGET_CODE, kiwoom_token: str = None, count: int = MAX_CANDLE_COUNT):
-    """최대 count(기본 240거래일/약 12개월) 일봉 조회 (키움 ka10081 우선 -> 네이버 금융 일봉 폴백)"""
-    today_ymd = datetime.now(KST).strftime("%Y%m%d")
-    if kiwoom_token:
-        try:
-            appkey, secret = get_kiwoom_credentials()
-            collected = []
-            cont_yn = "N"
-            next_key = ""
-            for _page in range(3):
-                hdrs = {
-                    "Content-Type": "application/json;charset=UTF-8",
-                    "authorization": f"Bearer {kiwoom_token}",
-                    "appkey": appkey,
-                    "appsecret": secret,
-                    "api-id": "ka10081",
-                }
-                if cont_yn == "Y" and next_key:
-                    hdrs["cont-yn"] = "Y"
-                    hdrs["next-key"] = next_key
-
-                resp = requests.post(
-                    "https://api.kiwoom.com/api/dostk/chart",
-                    headers=hdrs,
-                    json={
-                        "stk_cd": code,
-                        "base_dt": today_ymd,
-                        "upd_stkpc_tp": "1",
-                    },
-                    timeout=8,
-                )
-                data = resp.json()
-                rows = data.get("stk_dt_pole_chart_qry") or data.get("output2") or []
-                if not rows:
-                    break
-                for r in rows:
-                    dt_raw = str(r.get("dt") or r.get("stck_bsop_date") or "").strip()
-                    if len(dt_raw) == 8:
-                        dt_fmt = f"{dt_raw[:4]}-{dt_raw[4:6]}-{dt_raw[6:8]}"
-                    else:
-                        continue
-                    o = abs(safe_int(r.get("open_pric") or r.get("stck_oprc")))
-                    h = abs(safe_int(r.get("high_pric") or r.get("stck_hgpr")))
-                    l = abs(safe_int(r.get("low_pric") or r.get("stck_lwpr")))
-                    c = abs(safe_int(r.get("cur_prc") or r.get("stck_clpr")))
-                    v = abs(safe_int(r.get("trde_qty") or r.get("acml_vol")))
-                    amt = abs(safe_int(r.get("trde_prica") or r.get("acml_tr_pbmn")))
-                    if amt == 0 and c > 0 and v > 0:
-                        amt = int((c * v) / 100_000_000)
-                    else:
-                        amt = int(amt / 100) if amt > 10_000_000 else amt
-                    if c > 0:
-                        collected.append({
-                            "date": dt_fmt, "open": o, "high": h, "low": l,
-                            "close": c, "volume": v, "amount_eok": amt
-                        })
-                if len(collected) >= count:
-                    break
-                cont_yn = str(resp.headers.get("cont-yn") or "N").strip()
-                next_key = str(resp.headers.get("next-key") or "").strip()
-                if cont_yn != "Y" or not next_key:
-                    break
-
-            if collected:
-                dedup = {x["date"]: x for x in collected}
-                candles = sorted(dedup.values(), key=lambda x: x["date"])[-count:]
-                return candles
-        except Exception:
-            pass
-
+def _fetch_naver_daily_range(code: str, start_ymd: str, end_ymd: str):
+    """네이버 일봉 시세 API로 지정 기간(start_ymd ~ end_ymd) 전체 일봉 조회"""
     try:
-        end_dt = datetime.now(KST)
-        cal_days = max(60, int(count * 1.65))
-        start_dt = end_dt - timedelta(days=cal_days)
         url = (
             f"https://api.finance.naver.com/siseJson.naver?symbol={code}"
-            f"&requestType=1&startTime={start_dt.strftime('%Y%m%d')}"
-            f"&endTime={end_dt.strftime('%Y%m%d')}&timeframe=day"
+            f"&requestType=1&startTime={start_ymd}&endTime={end_ymd}&timeframe=day"
         )
-        resp = requests.get(url, headers=HEADERS, timeout=8)
+        resp = requests.get(url, headers=HEADERS, timeout=10)
         text = resp.text.strip()
         lines = [ln.strip() for ln in text.splitlines() if ln.strip().startswith('["20')]
         candles = []
-        for ln in lines[-count:]:
+        for ln in lines:
             parts = [p.strip().strip('"').strip("'") for p in ln.strip("[]").split(",")]
             if len(parts) >= 6 and len(parts[0]) == 8:
                 d = parts[0]
@@ -247,6 +177,275 @@ def fetch_daily_candles(code: str = TARGET_CODE, kiwoom_token: str = None, count
         return candles
     except Exception:
         return []
+
+
+def _fetch_kiwoom_daily_range(code: str, kiwoom_token: str, min_date_fmt: str, max_pages: int = 5):
+    """키움 ka10081 연속 조회로 min_date_fmt(YYYY-MM-DD) 이전까지 일봉 수집"""
+    if not kiwoom_token:
+        return []
+    today_ymd = datetime.now(KST).strftime("%Y%m%d")
+    appkey, secret = get_kiwoom_credentials()
+    collected = []
+    cont_yn = "N"
+    next_key = ""
+    try:
+        for _page in range(max_pages):
+            hdrs = {
+                "Content-Type": "application/json;charset=UTF-8",
+                "authorization": f"Bearer {kiwoom_token}",
+                "appkey": appkey,
+                "appsecret": secret,
+                "api-id": "ka10081",
+            }
+            if cont_yn == "Y" and next_key:
+                hdrs["cont-yn"] = "Y"
+                hdrs["next-key"] = next_key
+
+            resp = requests.post(
+                "https://api.kiwoom.com/api/dostk/chart",
+                headers=hdrs,
+                json={
+                    "stk_cd": code,
+                    "base_dt": today_ymd,
+                    "upd_stkpc_tp": "1",
+                },
+                timeout=8,
+            )
+            data = resp.json()
+            rows = data.get("stk_dt_pole_chart_qry") or data.get("output2") or []
+            if not rows:
+                break
+            oldest_dt = "9999-99-99"
+            for r in rows:
+                dt_raw = str(r.get("dt") or r.get("stck_bsop_date") or "").strip()
+                if len(dt_raw) == 8:
+                    dt_fmt = f"{dt_raw[:4]}-{dt_raw[4:6]}-{dt_raw[6:8]}"
+                else:
+                    continue
+                if dt_fmt < oldest_dt:
+                    oldest_dt = dt_fmt
+                o = abs(safe_int(r.get("open_pric") or r.get("stck_oprc")))
+                h = abs(safe_int(r.get("high_pric") or r.get("stck_hgpr")))
+                l = abs(safe_int(r.get("low_pric") or r.get("stck_lwpr")))
+                c = abs(safe_int(r.get("cur_prc") or r.get("stck_clpr")))
+                v = abs(safe_int(r.get("trde_qty") or r.get("acml_vol")))
+                amt = abs(safe_int(r.get("trde_prica") or r.get("acml_tr_pbmn")))
+                if amt == 0 and c > 0 and v > 0:
+                    amt = int((c * v) / 100_000_000)
+                else:
+                    amt = int(amt / 100) if amt > 10_000_000 else amt
+                if c > 0:
+                    collected.append({
+                        "date": dt_fmt, "open": o, "high": h, "low": l,
+                        "close": c, "volume": v, "amount_eok": amt
+                    })
+            if oldest_dt <= min_date_fmt:
+                break
+            cont_yn = str(resp.headers.get("cont-yn") or "N").strip()
+            next_key = str(resp.headers.get("next-key") or "").strip()
+            if cont_yn != "Y" or not next_key:
+                break
+    except Exception:
+        pass
+
+    dedup = {x["date"]: x for x in collected}
+    return sorted(dedup.values(), key=lambda x: x["date"])
+
+
+def sync_samsung_1y_daily_history(kiwoom_token: str = None):
+    """
+    오늘 날짜 기준 이전 최소 1년치(380일 달력일 / 약 250~260거래일) 삼성전자 일봉을 확보하고,
+    data/samsung_daily_1y.json 에 영구 누적 저장(이미 저장된 과거 데이터 보존 + 신규 일봉 병합)합니다.
+    """
+    now = datetime.now(KST)
+    today_ymd = now.strftime("%Y%m%d")
+    one_year_ago_dt = now - timedelta(days=BACKFILL_CALENDAR_DAYS)
+    one_year_ago_ymd = one_year_ago_dt.strftime("%Y%m%d")
+    one_year_ago_fmt = one_year_ago_dt.strftime("%Y-%m-%d")
+
+    stored = load_json("samsung_daily_1y.json", default={}) or {}
+    existing_items = stored.get("items") if isinstance(stored.get("items"), list) else []
+    by_date = {
+        x["date"]: x for x in existing_items
+        if isinstance(x, dict) and x.get("date") and safe_int(x.get("close")) > 0
+    }
+
+    need_full_backfill = (len(by_date) < 220) or (min(by_date.keys()) > (now - timedelta(days=355)).strftime("%Y-%m-%d"))
+
+    if need_full_backfill:
+        log(f"[1Y-BACKFILL] 삼성전자(005930) 오늘({now.strftime('%Y-%m-%d')}) 기준 이전 1년치({one_year_ago_fmt}~) 일봉 초기 백필 시작")
+        naver_1y = _fetch_naver_daily_range(TARGET_CODE, one_year_ago_ymd, today_ymd)
+        for row in naver_1y:
+            by_date[row["date"]] = row
+
+        kw_1y = _fetch_kiwoom_daily_range(TARGET_CODE, kiwoom_token, min_date_fmt=one_year_ago_fmt, max_pages=5)
+        for row in kw_1y:
+            by_date[row["date"]] = row
+    else:
+        # 이미 1년치 이상 축적되어 있으면 최근 15영업일 구간만 조회해 빠진 날짜 및 오늘 당일봉 갱신
+        recent_start_ymd = (now - timedelta(days=20)).strftime("%Y%m%d")
+        recent_naver = _fetch_naver_daily_range(TARGET_CODE, recent_start_ymd, today_ymd)
+        for row in recent_naver:
+            by_date[row["date"]] = row
+
+        recent_kw = _fetch_kiwoom_daily_range(
+            TARGET_CODE,
+            kiwoom_token,
+            min_date_fmt=(now - timedelta(days=20)).strftime("%Y-%m-%d"),
+            max_pages=1,
+        )
+        for row in recent_kw:
+            by_date[row["date"]] = row
+
+    ordered_all = sorted(by_date.values(), key=lambda x: x["date"])
+    if ordered_all:
+        payload = {
+            "updated_at": now.strftime("%Y-%m-%d %H:%M:%S"),
+            "code": TARGET_CODE,
+            "name": TARGET_NAME,
+            "start_date": ordered_all[0]["date"],
+            "end_date": ordered_all[-1]["date"],
+            "total_days": len(ordered_all),
+            "items": ordered_all,
+        }
+        save_json("samsung_daily_1y.json", payload)
+        log(
+            f"[1Y-SYNC] 삼성전자 일봉 누적 저장 완료 -> 총 {len(ordered_all)}거래일 "
+            f"({ordered_all[0]['date']} ~ {ordered_all[-1]['date']})"
+        )
+    return ordered_all
+
+
+def _fetch_naver_index_history_range(symbol: str, start_ymd: str, end_ymd: str):
+    """네이버 지수 일봉 API로 지정 기간(1년치) KOSPI / KOSDAQ / KPI200 히스토리 조회"""
+    try:
+        url = (
+            f"https://api.finance.naver.com/siseJson.naver?symbol={symbol}"
+            f"&requestType=1&startTime={start_ymd}&endTime={end_ymd}&timeframe=day"
+        )
+        resp = requests.get(url, headers=HEADERS, timeout=10)
+        lines = [ln.strip() for ln in resp.text.splitlines() if ln.strip().startswith('["20')]
+        out = {}
+        for ln in lines:
+            parts = [p.strip().strip('"').strip("'") for p in ln.strip("[]").split(",")]
+            if len(parts) >= 5 and len(parts[0]) == 8:
+                d = parts[0]
+                dt_fmt = f"{d[:4]}-{d[4:6]}-{d[6:8]}"
+                c = round(safe_float(parts[4]), 2)
+                if c > 0:
+                    out[dt_fmt] = c
+        return out
+    except Exception:
+        return {}
+
+
+def _fetch_naver_world_or_fx_history(api_url_tmpl: str, pages: int = 14):
+    """네이버 모바일 시황/해외지수 일별 히스토리 페이지네이션 조회 (14페이지 * 20일 ≈ 280거래일)"""
+    out = {}
+    for pg in range(1, pages + 1):
+        try:
+            url = api_url_tmpl.format(page=pg)
+            resp = requests.get(url, headers=HEADERS, timeout=7)
+            if resp.status_code != 200:
+                break
+            data = resp.json()
+            rows = data if isinstance(data, list) else (data.get("items") or data.get("result") or data.get("list") or [])
+            if not rows:
+                break
+            for r in rows:
+                if not isinstance(r, dict):
+                    continue
+                raw_dt = re.sub(r"[^0-9]", "", str(r.get("localTradedAt") or r.get("tradedAt") or r.get("dt") or ""))
+                if len(raw_dt) >= 8:
+                    dt_fmt = f"{raw_dt[:4]}-{raw_dt[4:6]}-{raw_dt[6:8]}"
+                else:
+                    continue
+                px = safe_float(r.get("closePrice") or r.get("calcPrice") or r.get("nowVal") or 0.0)
+                if px > 0:
+                    out[dt_fmt] = round(px, 2)
+        except Exception:
+            break
+    return out
+
+
+def sync_market_1y_history(latest_indices: list):
+    """
+    오늘 날짜 기준 이전 최소 1년치 주요 시장 지수·환율·반도체지수 시황 히스토리를 확보하고,
+    data/market_history_1y.json 에 날짜별로 누적 저장합니다.
+    """
+    now = datetime.now(KST)
+    today_str = now.strftime("%Y-%m-%d")
+    today_ymd = now.strftime("%Y%m%d")
+    start_ymd = (now - timedelta(days=BACKFILL_CALENDAR_DAYS)).strftime("%Y%m%d")
+
+    stored = load_json("market_history_1y.json", default={}) or {}
+    daily_map = stored.get("daily") if isinstance(stored.get("daily"), dict) else {}
+
+    need_backfill = len(daily_map) < 200
+    pages_to_fetch = 14 if need_backfill else 2
+
+    if need_backfill:
+        log(f"[MKT-1Y-BACKFILL] 주요 지수·환율·반도체 이전 1년치 시황 초기 백필 시작")
+
+    series_sources = {
+        "KOSPI": _fetch_naver_index_history_range("KOSPI", start_ymd if need_backfill else (now - timedelta(days=20)).strftime("%Y%m%d"), today_ymd),
+        "KOSDAQ": _fetch_naver_index_history_range("KOSDAQ", start_ymd if need_backfill else (now - timedelta(days=20)).strftime("%Y%m%d"), today_ymd),
+        "원/달러 환율": _fetch_naver_world_or_fx_history(
+            "https://m.stock.naver.com/front-api/marketIndex/prices?category=exchange&reutersCode=FX_USDKRW&page={page}&pageSize=20",
+            pages=pages_to_fetch,
+        ),
+        "필라델피아 반도체": _fetch_naver_world_or_fx_history(
+            "https://api.stock.naver.com/index/.SOX/price?page={page}&pageSize=20",
+            pages=pages_to_fetch,
+        ),
+        "NASDAQ": _fetch_naver_world_or_fx_history(
+            "https://api.stock.naver.com/index/.IXIC/price?page={page}&pageSize=20",
+            pages=pages_to_fetch,
+        ),
+        "S&P 500": _fetch_naver_world_or_fx_history(
+            "https://api.stock.naver.com/index/.INX/price?page={page}&pageSize=20",
+            pages=pages_to_fetch,
+        ),
+        "VIX (공포지수)": _fetch_naver_world_or_fx_history(
+            "https://api.stock.naver.com/index/.VIX/price?page={page}&pageSize=20",
+            pages=pages_to_fetch,
+        ),
+    }
+
+    for idx_name, dt_dict in series_sources.items():
+        for dt_fmt, val in dt_dict.items():
+            if dt_fmt not in daily_map or not isinstance(daily_map[dt_fmt], dict):
+                daily_map[dt_fmt] = {}
+            daily_map[dt_fmt][idx_name] = val
+
+    # 오늘자 실시간 지수 스냅샷도 함께 병합
+    if latest_indices:
+        if today_str not in daily_map or not isinstance(daily_map[today_str], dict):
+            daily_map[today_str] = {}
+        for item in latest_indices:
+            nm = item.get("name")
+            px = safe_float(item.get("price"), 0.0)
+            if nm and px > 0:
+                daily_map[today_str][nm] = round(px, 2)
+
+    sorted_dates = sorted(daily_map.keys())
+    ordered_daily = {d: daily_map[d] for d in sorted_dates}
+    items_list = [{"date": d, **ordered_daily[d]} for d in sorted_dates]
+
+    payload = {
+        "updated_at": now.strftime("%Y-%m-%d %H:%M:%S"),
+        "start_date": sorted_dates[0] if sorted_dates else today_str,
+        "end_date": sorted_dates[-1] if sorted_dates else today_str,
+        "total_days": len(sorted_dates),
+        "daily": ordered_daily,
+        "items": items_list,
+    }
+    save_json("market_history_1y.json", payload)
+    log(
+        f"[MKT-1Y-SYNC] 시장 시황 히스토리 누적 저장 완료 -> 총 {len(sorted_dates)}일 "
+        f"({payload['start_date']} ~ {payload['end_date']})"
+    )
+    return payload
 
 
 def fetch_samsung_1m_candles(kiwoom_token: str, target_ymd: str):
@@ -632,15 +831,6 @@ def analyze_intraday_box_and_signals(candles, tf_min=3):
     ma5_vec = calc_sma(closes_vec, 5)
     ma10_vec = calc_sma(closes_vec, 10)
 
-    swings = []
-    for i in range(1, n - 1):
-        if candles[i]["date"] != candles[i - 1]["date"]:
-            continue
-        if candles[i]["high"] >= candles[i - 1]["high"] and candles[i]["high"] > candles[i + 1]["high"]:
-            swings.append((i, candles[i]["high"], "H"))
-        if candles[i]["low"] <= candles[i - 1]["low"] and candles[i]["low"] < candles[i + 1]["low"]:
-            swings.append((i, candles[i]["low"], "L"))
-
     up_breakouts = []
     dn_breakouts = []
     pullback_detected = False
@@ -674,7 +864,7 @@ def analyze_intraday_box_and_signals(candles, tf_min=3):
                 close_settled = c_bar["close"] > b_high
                 returned = any(x["close"] <= b_high for x in look_ahead)
                 if max_up >= thr_pct and close_settled and (not returned) and vol_r >= vol_thr:
-                    pb_ok, pb_meta = evaluate_pullback_rebound_setup(candles, j, ma5=ma5_vec)
+                    pb_ok, _ = evaluate_pullback_rebound_setup(candles, j, ma5=ma5_vec)
                     if pb_ok:
                         pullback_detected = True
                     up_breakouts.append({
@@ -746,12 +936,11 @@ def analyze_intraday_box_and_signals(candles, tf_min=3):
 # ==============================================================================
 # 기존 10개 지수 + DART 삼성전자 공시 + 삼성전자 중심 속보 수집
 # ==============================================================================
-def detect_market_session(kiwoom_token: str = None):
+def detect_market_session(ref_candles: list):
     now = datetime.now(KST)
     today_str = now.strftime("%Y-%m-%d")
     hm = now.hour * 100 + now.minute
 
-    ref_candles = fetch_daily_candles(TARGET_CODE, kiwoom_token=kiwoom_token, count=10)
     last_trade_date = ref_candles[-1]["date"] if ref_candles else today_str
     log(f"[MKT-DBG] 삼성전자 일봉 최종 거래일: {last_trade_date} (현재 KST: {now.strftime('%Y-%m-%d %H:%M')})")
 
@@ -973,7 +1162,6 @@ def fetch_samsung_news(last_trade_date: str = None):
         "Accept-Language": "ko-KR,ko;q=0.9",
     }
 
-    # 1) 삼성전자(005930) 종목 전용 뉴스 API 우선
     try:
         r_stk = requests.get(
             f"https://m.stock.naver.com/api/news/stock/{TARGET_CODE}?pageSize=25&page=1",
@@ -1017,7 +1205,6 @@ def fetch_samsung_news(last_trade_date: str = None):
     except Exception:
         pass
 
-    # 2) 전체 속보 중 삼성전자·반도체 핵심 키워드 보강
     for api_cat in ("FLASHNEWS", "RANKNEWS"):
         try:
             url = f"https://stock.naver.com/api/domestic/news/list?category={api_cat}&page=1&pageSize=25"
@@ -1078,7 +1265,7 @@ def analyze_samsung_long_swing(
 ):
     """
     며칠~수개월 장기 스윙 기준 삼성전자(005930) 정밀 분석:
-    1) 240거래일 일봉 추세(5/10/20/60/120이평, 6개월/12개월 위치%, 20일 평균진폭)
+    1) 최소 1년치(약 250거래일) 일봉 추세(5/10/20/60/120/200이평, 6개월/12개월 위치%, 20일 평균진폭)
     2) 1/3/5/10분봉 차트도우미 박스권·돌파·바가지눌림·이평선행 판독
     3) 낮을 때 분할 매수(1~4차) / 높을 때 일부 분할 매도(1~4차) 시드 증식 가이드 생성
     """
@@ -1086,7 +1273,7 @@ def analyze_samsung_long_swing(
         return None
 
     lookback_days = len(candles)
-    lookback_months = max(1, round(lookback_days / 20.0))
+    lookback_months = max(1, round(lookback_days / 21.0))
     last = candles[-1]
     prev = candles[-2]
 
@@ -1107,18 +1294,20 @@ def analyze_samsung_long_swing(
     ma20 = sum(closes_all[-20:]) / 20.0
     ma60 = sum(closes_all[-60:]) / len(closes_all[-60:])
     ma120 = sum(closes_all[-120:]) / len(closes_all[-120:])
+    ma200 = sum(closes_all[-200:]) / len(closes_all[-200:])
 
     gap5_pct = (cur_price - ma5) / ma5 * 100.0
     gap20_pct = (cur_price - ma20) / ma20 * 100.0
     gap60_pct = (cur_price - ma60) / ma60 * 100.0
+    gap120_pct = (cur_price - ma120) / ma120 * 100.0
 
-    # 최근 6개월(약 120거래일) 및 전체 12개월(240거래일) 고저 위치
+    # 최근 6개월(약 120거래일) 및 전체 1년(약 250거래일) 고저 위치
     high_6m = int(max(highs_all[-120:]))
     low_6m = int(min(lows_all[-120:]))
     pos_6m = ((cur_price - low_6m) / max(1, high_6m - low_6m)) * 100.0
 
-    high_12m = int(max(highs_all))
-    low_12m = int(min(lows_all))
+    high_12m = int(max(highs_all[-260:]))
+    low_12m = int(min(lows_all[-260:]))
     pos_12m = ((cur_price - low_12m) / max(1, high_12m - low_12m)) * 100.0
 
     recent20 = candles[-20:]
@@ -1152,12 +1341,10 @@ def analyze_samsung_long_swing(
         if rep.get("latest_ma_signal"):
             any_ma_turn = True
 
-    # 매크로(코스피·환율·필라델피아반도체·VIX) 체크
     kospi_rt = next((x["rate_num"] for x in indices if x["name"] == "KOSPI"), 0.0)
     sox_rt = next((x["rate_num"] for x in indices if "반도체" in x["name"]), 0.0)
     vix_px = safe_float(next((x["price"] for x in indices if "VIX" in x["name"]), "18.0"), 18.0)
 
-    # 수급 & 호가 잔량 판독
     frgn_net = int(supply.get("frgn_net") or 0)
     orgn_net = int(supply.get("orgn_net") or 0)
     pgm_net = int(supply.get("pgm_net") or 0)
@@ -1165,13 +1352,12 @@ def analyze_samsung_long_swing(
     bid_tot = int(supply.get("bid_tot") or 0)
     hoga_ratio = round(bid_tot / ask_tot, 2) if ask_tot > 0 else 0.0
 
-    # 장기 스윙 종합 점수 (0~100: 낮을수록 저점 분할매수 매력, 높을수록 고점 일부익절 매력)
-    # 1) 위치 기반 매수 매력도 (낮을수록 높음)
+    # 장기 스윙 종합 점수 (1년치 + 6개월 위치 기반)
     buy_score = 50
-    if pos_6m <= 30.0:
-        buy_score += 20
-    elif pos_6m <= 45.0:
-        buy_score += 12
+    if pos_12m <= 30.0 or pos_6m <= 28.0:
+        buy_score += 22
+    elif pos_12m <= 45.0 or pos_6m <= 42.0:
+        buy_score += 13
     elif pos_6m >= 78.0:
         buy_score -= 18
 
@@ -1192,7 +1378,6 @@ def analyze_samsung_long_swing(
         buy_score -= 5
     buy_score = max(5, min(95, buy_score))
 
-    # 2) 고점 일부 익절 매력도 (높을수록 높음)
     sell_score = 50
     if pos_6m >= 75.0 or pos_20d >= 85.0:
         sell_score += 22
@@ -1209,30 +1394,28 @@ def analyze_samsung_long_swing(
         sell_score += 6
     sell_score = max(5, min(95, sell_score))
 
-    # 장기 스윙 액션 시그널 결정 (당일 청산이 아닌 며칠~수개월 분할 대응)
     if buy_score >= 66 and sell_score < 60:
         action_code = "ACCUMULATE_BUY"
         action_badge = "🔵 낮을 때 일부 분할매수 구간"
         action_desc = (
-            f"6개월 가격위치 {pos_6m:.0f}% · 20일선 이격 {gap20_pct:+.1f}%로 중기 눌림/저평가 영역입니다. "
+            f"1년 가격위치 {pos_12m:.0f}% · 6개월 위치 {pos_6m:.0f}% · 20일선 이격 {gap20_pct:+.1f}%로 중·장기 눌림 영역입니다. "
             "장기 스윙 시드의 15~25%씩 분할 매수하여 평균단가를 낮추기 유리합니다."
         )
     elif sell_score >= 66 and buy_score < 60:
         action_code = "PARTIAL_TAKE_PROFIT"
         action_badge = "🔴 높을 때 일부 분할익절 구간"
         action_desc = (
-            f"6개월 가격위치 {pos_6m:.0f}% · 20일선 이격 {gap20_pct:+.1f}%로 단기·중기 반등 상단 구간입니다. "
+            f"1년 가격위치 {pos_12m:.0f}% · 6개월 위치 {pos_6m:.0f}% · 20일선 이격 {gap20_pct:+.1f}%로 반등 상단 구간입니다. "
             "전량 청산이 아닌 보유 물량의 20~30%를 일부 익절해 현금(시드)을 확보하세요."
         )
     else:
         action_code = "HOLD_AND_GRID"
         action_badge = "🟡 중립 추세홀딩 · 예약 분할대기"
         action_desc = (
-            f"현재가 {cur_price:,}원(6개월 위치 {pos_6m:.0f}%)은 추세 소화 구간입니다. "
+            f"현재가 {cur_price:,}원(1년 위치 {pos_12m:.0f}% · 6개월 위치 {pos_6m:.0f}%)은 추세 소화 구간입니다. "
             "무리한 추격 대신 아래 1~4차 분할매수선과 위 1~4차 일부익절선에 걸어두고 장기 홀딩하세요."
         )
 
-    # 100원 단위 호가 반올림 헬퍼 (삼성전자 5만~20만 원대 호가단위 100원 반영)
     def round_krx_tick(px):
         p = int(round(px))
         if p >= 200_000:
@@ -1241,9 +1424,8 @@ def analyze_samsung_long_swing(
             return int(round(p / 100.0) * 100)
         return int(round(p / 50.0) * 50)
 
-    step_unit = max(0.024, (avg_range20 / 100.0) * 1.15)  # 최소 2.4% 간격의 장기 스윙 그리드
+    step_unit = max(0.024, (avg_range20 / 100.0) * 1.15)
 
-    # 낮을 때 일부 분할 매수 4단계 (장기 스윙 평단 관리)
     buy_levels = [
         {
             "step": "1차 분할매수 (눌림 1단계)",
@@ -1267,15 +1449,14 @@ def analyze_samsung_long_swing(
             "note": f"60일선({int(round(ma60)):,}원) 중기 수급 방어선",
         },
         {
-            "step": "4차 분할매수 (강한저점 4단계)",
-            "price": round_krx_tick(max(low_6m, cur_price * (1.0 - step_unit * 4.5))),
-            "drop_pct": round(((max(low_6m, cur_price * (1.0 - step_unit * 4.5)) - cur_price) / cur_price) * 100, 1),
+            "step": "4차 분할매수 (1년저점 4단계)",
+            "price": round_krx_tick(max(low_12m, cur_price * (1.0 - step_unit * 4.5))),
+            "drop_pct": round(((max(low_12m, cur_price * (1.0 - step_unit * 4.5)) - cur_price) / cur_price) * 100, 1),
             "seed_ratio": "시드 30% (예비현금)",
-            "note": f"6개월 저점({low_6m:,}원) 방어 구간 · 최종 평단 낮추기",
+            "note": f"1년 저점({low_12m:,}원) 방어 구간 · 최종 평단 낮추기",
         },
     ]
 
-    # 높을 때 일부 분할 매도 4단계 (장기 스윙 시드 증식 익절)
     sell_levels = [
         {
             "step": "1차 일부익절 (단기반등)",
@@ -1299,18 +1480,16 @@ def analyze_samsung_long_swing(
             "note": "중기 추세 확장 구간 · 확보 현금으로 다음 눌림 대기",
         },
         {
-            "step": "4차 핵심익절 (장기목표)",
+            "step": "4차 핵심익절 (1년전고점)",
             "price": round_krx_tick(max(high_6m * 0.96, cur_price * (1.0 + step_unit * 6.0))),
             "gain_pct": round(((max(high_6m * 0.96, cur_price * (1.0 + step_unit * 6.0)) - cur_price) / cur_price) * 100, 1),
             "sell_ratio": "보유량 30% (코어물량)",
-            "note": f"6개월 전고점({high_6m:,}원) 근접 시 코어 물량 차익실현",
+            "note": f"6개월 고점({high_6m:,}원) · 1년 최고({high_12m:,}원) 추세 익절",
         },
     ]
 
-    # 핵심 위험 방어선 (손절이 아닌 장기 스윙 비중 축소/재정비 경고선)
     risk_defense_price = round_krx_tick(low_6m * 0.97)
 
-    # 최근 삼성전자 호재/공시 요약
     sam_catalysts = []
     for d_item in dart_list[:3]:
         sam_catalysts.append(f"[DART {d_item['date']}] {d_item['title']}")
@@ -1337,11 +1516,15 @@ def analyze_samsung_long_swing(
             "ma20": int(round(ma20)),
             "ma60": int(round(ma60)),
             "ma120": int(round(ma120)),
+            "ma200": int(round(ma200)),
             "gap5_pct": round(gap5_pct, 2),
             "gap20_pct": round(gap20_pct, 2),
             "gap60_pct": round(gap60_pct, 2),
+            "gap120_pct": round(gap120_pct, 2),
         },
         "range_stats": {
+            "start_date": candles[0]["date"],
+            "end_date": candles[-1]["date"],
             "lookback_days": lookback_days,
             "lookback_months": lookback_months,
             "high_20d": high_20d,
@@ -1386,11 +1569,6 @@ def analyze_samsung_long_swing(
 # 예측 실패 시 AI 공유용 복기 멘트 자동 생성 (장기 스윙 · 분할 매수/매도 추적)
 # ==============================================================================
 def update_samsung_swing_review(swing_data: dict, candles: list, session: dict):
-    """
-    일별 삼성전자 스윙 판단 스냅샷을 누적 저장하고,
-    장 마감 후 또는 직전 예측일 대비 실제 주가 흐름을 대조해
-    예측 실패 시 AI에게 그대로 붙여넣어 개선점을 요청할 수 있는 복기 멘트를 생성합니다.
-    """
     history = load_json("samsung_swing_history.json", default={}) or {}
     today_str = session["today_str"]
     last_trade_date = session["last_trade_date"]
@@ -1411,6 +1589,7 @@ def update_samsung_swing_review(swing_data: dict, candles: list, session: dict):
                     "sell_2": swing_data["sell_levels"][1]["price"],
                     "risk_defense_price": swing_data["risk_defense_price"],
                     "pos_6m": swing_data["range_stats"]["pos_6m"],
+                    "pos_12m": swing_data["range_stats"]["pos_12m"],
                     "gap20_pct": swing_data["moving_averages"]["gap20_pct"],
                     "supply_summary": swing_data["supply"]["summary"],
                     "tf_3m_summary": (swing_data["intraday_timeframes"].get("3m") or {}).get("summary", ""),
@@ -1427,7 +1606,6 @@ def update_samsung_swing_review(swing_data: dict, candles: list, session: dict):
         if not snap:
             continue
 
-        # 해당 영업일 당일 봉 및 이후 최대 5영업일(스윙 추적) 성과 대조
         future_dates = sorted([d for d in candle_by_date.keys() if d >= dt_key])
         if not future_dates:
             continue
@@ -1436,7 +1614,6 @@ def update_samsung_swing_review(swing_data: dict, candles: list, session: dict):
 
         eval_slice = [candle_by_date[d] for d in future_dates[:5]]
         ref_p = int(snap["ref_price"])
-        day0 = eval_slice[0]
         latest_bar = eval_slice[-1]
 
         period_high = max(int(x["high"]) for x in eval_slice)
@@ -1516,12 +1693,12 @@ def update_samsung_swing_review(swing_data: dict, candles: list, session: dict):
                 verdict_tag = "HIT_GRID_HOLD"
                 verdict_label = f"✅ 스윙유지 ({len(eval_slice)}일차 {close_pct:+.2f}%)"
 
-        # 원엽 님이 복사해 AI에게 바로 붙여넣을 수 있는 알기 쉬운 복기 멘트 생성
+        pos12_txt = f"1년위치 {snap.get('pos_12m', snap['pos_6m']):.1f}% · " if "pos_12m" in snap else ""
         ai_share_prompt = (
             f"================ [삼성전자(005930) 장기스윙 복기 리포트 · {dt_key}] ================\n"
             f"1. 당시 판단: {snap['action_badge']} (기준가 {ref_p:,}원 | 매수점수 {snap['buy_score']}점 / 매도점수 {snap['sell_score']}점)\n"
             f"2. 설정 구간: 1차분할매수 {buy1:,}원 / 2차 {int(snap['buy_2']):,}원 | 1차일부익절 {sell1:,}원 / 2차 {int(snap['sell_2']):,}원 | 방어선 {def_px:,}원\n"
-            f"3. 당시 지표: 6개월위치 {snap['pos_6m']:.1f}% | 20일선이격 {snap['gap20_pct']:+.2f}% | {snap['supply_summary']}\n"
+            f"3. 당시 지표: {pos12_txt}6개월위치 {snap['pos_6m']:.1f}% | 20일선이격 {snap['gap20_pct']:+.2f}% | {snap['supply_summary']}\n"
             f"4. 분봉 흐름: {snap['tf_3m_summary']}\n"
             f"5. 실제 결과({len(eval_slice)}영업일 추적): 고가 {period_high:,}원({high_pct:+.2f}%) · 저가 {period_low:,}원({low_pct:+.2f}%) · 최근종가 {latest_close:,}원({close_pct:+.2f}%)\n"
             f"6. 최종 판정: {verdict_label}\n"
@@ -1561,7 +1738,6 @@ def update_samsung_swing_review(swing_data: dict, candles: list, session: dict):
     hit_cnt = tot_cnt - fail_cnt
     win_rate = round((hit_cnt / tot_cnt * 100.0), 1) if tot_cnt > 0 else 0.0
 
-    # 하위 호환용 review.json 포맷 병행 생성
     compat_days = []
     for rd in review_days:
         compat_days.append({
@@ -1614,7 +1790,6 @@ def update_samsung_swing_review(swing_data: dict, candles: list, session: dict):
 
 
 def build_compat_picks_payload(swing_data: dict, session: dict):
-    """기존 picks.json 소비 프론트엔드와도 즉시 호환되도록 삼성전자 분할 매수/매도 카드 구성"""
     if not swing_data:
         return {
             "updated_at": session["updated_at"],
@@ -1672,13 +1847,18 @@ def build_compat_picks_payload(swing_data: dict, session: dict):
 
 
 def main():
-    log("=== 삼성전자(005930) 전용 장기 스윙 · 분할 매수/매도 파이프라인 시작 (v25) ===")
+    log("=== 삼성전자(005930) 1년치 히스토리 누적 · 장기 스윙 · 분할 매수/매도 파이프라인 시작 (v26) ===")
     kiwoom_token = get_kiwoom_token()
-    session = detect_market_session(kiwoom_token=kiwoom_token)
+
+    # 1) 오늘 날짜 기준 이전 최소 1년치 삼성전자 일봉 확보 & 영구 누적 저장
+    candles_1y = sync_samsung_1y_daily_history(kiwoom_token=kiwoom_token)
+    session = detect_market_session(candles_1y)
+
+    # 2) 실시간 지수 + 오늘 기준 이전 최소 1년치 시장 시황 히스토리 확보 & 영구 누적 저장
+    indices = fetch_indices()
+    sync_market_1y_history(indices)
 
     target_ymd = session["last_trade_date"].replace("-", "")
-    indices = fetch_indices()
-    candles_240 = fetch_daily_candles(TARGET_CODE, kiwoom_token=kiwoom_token, count=MAX_CANDLE_COUNT)
     raw_1m = fetch_samsung_1m_candles(kiwoom_token=kiwoom_token, target_ymd=target_ymd)
     supply = fetch_samsung_supply_and_hoga(
         kiwoom_token=kiwoom_token,
@@ -1689,7 +1869,7 @@ def main():
     news_list = fetch_samsung_news(last_trade_date=session["last_trade_date"])
 
     swing_data = analyze_samsung_long_swing(
-        candles=candles_240,
+        candles=candles_1y,
         raw_1m=raw_1m,
         supply=supply,
         indices=indices,
@@ -1697,7 +1877,7 @@ def main():
         dart_list=dart_list,
         session=session,
     )
-    review_payload = update_samsung_swing_review(swing_data, candles_240, session)
+    review_payload = update_samsung_swing_review(swing_data, candles_1y, session)
     picks_payload = build_compat_picks_payload(swing_data, session)
 
     save_json("indices.json", {"updated_at": session["updated_at"], "items": indices})
@@ -1706,7 +1886,7 @@ def main():
     save_json("picks.json", picks_payload)
     save_json("review.json", review_payload)
     save_json("themes.json", {"updated_at": session["updated_at"], "items": []})
-    log("=== 삼성전자(005930) 장기 스윙 JSON 생성 완료 ===")
+    log("=== 삼성전자(005930) 1년치 누적 데이터 & 장기 스윙 JSON 생성 완료 ===")
 
 
 if __name__ == "__main__":
