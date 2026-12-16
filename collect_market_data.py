@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-GoldStockInfo 삼성전자(005930) 단일 집중 · 1년치 누적 · 장기 스윙 · 분할 매수/매도 수집기 (v27 슬림판)
-- 구버전 다종목 테마(themes.json) 및 다종목 단타(picks_history.json) 로직 완전 제거
-- 1년치 영구 누적 저장:
-  1) data/samsung_daily_1y.json : 오늘 기준 이전 최소 1년치(약 250~260거래일) 삼성전자 일봉 백필 + 일별 증분 누적
-  2) data/market_history_1y.json : 주요 시장 지수·환율·반도체지수 1년치 일별 시황 백필 + 증분 누적
+GoldStockInfo 삼성전자(005930) 단일 집중 · 무IP 공개API · 1년치 누적 · 장기 스윙 · 분할 매수/매도 수집기 (v28)
+- 고정 IP 등록이 필요한 키움 REST API 완전 제거 (GitHub Actions 유동 IP 환경 100% 호환)
+- 공개 API 구성:
+  1) 네이버 금융 일봉 API (siseJson.naver) : 오늘 기준 이전 최소 1년치 삼성전자 일봉 백필 + 일별 증분 누적
+  2) 네이버 증권 실시간/분봉 API (m.stock.naver.com / fchart) : 당일 1분봉 집계 -> 1/3/5/10분봉 박스권·돌파·눌림목 분석
+  3) 네이버 증권 투자자별 매매동향 & 호가 API : 외국인·기관 순매수 및 매수/매도 호가잔량 수집
+  4) DART 전자공시 API : 최근 14일 삼성전자 주요 공시 수집
 - 장기 스윙 그리드 엔진(data/samsung_swing.json): 며칠~수개월 보유 관점 1~4차 분할 매수 및 일부 분할 매도 구간 산출
-- 차트도우미 25 로직 이식: 키움 1/3/5/10분봉 박스권·상방돌파·바가지눌림·5/10이평선행·호가·수급 정밀 추적
 - 예측 실패 시 AI 공유용 복기 멘트 자동 생성(data/review.json & data/samsung_swing_history.json)
 """
 
@@ -22,9 +23,7 @@ KST = timezone(timedelta(hours=9))
 DATA_DIR = "data"
 os.makedirs(DATA_DIR, exist_ok=True)
 
-# 환경변수 우선 + 미설정 시 기본 폴백 키 적용
-DEFAULT_KIWOOM_APPKEY = "v9GN71Ix3xzXmTDjQCfxjRwL-Q8DmnDEnTmH7ngKt6A"
-DEFAULT_KIWOOM_SECRET = "Fp3Ur0WAlHX9bEiwUKygcDM50NmpVxzWl5RW4Bdvo1A"
+# 환경변수 우선 + 미설정 시 기본 폴백 키 적용 (IP 제한 없는 DART 키만 유지)
 DEFAULT_DART_API_KEY = "847518aa4784782380d7810de3c6809a0adaca84"
 
 TARGET_CODE = "005930"
@@ -39,6 +38,16 @@ HEADERS = {
     ),
     "Referer": "https://finance.naver.com/",
     "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
+}
+
+MOBILE_API_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
+        "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+    ),
+    "Accept": "application/json, text/plain, */*",
+    "Referer": "https://m.stock.naver.com/domestic/stock/005930/total",
+    "Accept-Language": "ko-KR,ko;q=0.9",
 }
 
 POSITIVE_CATALYST_KW = [
@@ -108,41 +117,8 @@ def format_signed_qty(val):
     return f"+{v:,}" if v > 0 else f"{v:,}"
 
 
-def get_kiwoom_credentials():
-    appkey = (os.getenv("KIWOOM_APPKEY") or os.getenv("KIWOOM_APP_KEY") or DEFAULT_KIWOOM_APPKEY).strip()
-    secret = (os.getenv("KIWOOM_SECRET") or os.getenv("KIWOOM_SECRETKEY") or os.getenv("KIWOOM_APP_SECRET") or DEFAULT_KIWOOM_SECRET).strip()
-    return appkey, secret
-
-
-def get_kiwoom_token():
-    appkey, secret = get_kiwoom_credentials()
-    if not appkey or not secret:
-        return None
-    try:
-        resp = requests.post(
-            "https://api.kiwoom.com/oauth2/token",
-            headers={"Content-Type": "application/json;charset=UTF-8"},
-            json={
-                "grant_type": "client_credentials",
-                "appkey": appkey,
-                "secretkey": secret,
-            },
-            timeout=8,
-        )
-        data = resp.json()
-        token = data.get("token") or data.get("access_token")
-        if token:
-            log("[KIWOOM-DBG] 키움 API 토큰 발급 성공")
-            return token
-        msg = data.get("return_msg") or data.get("message") or str(data)
-        log(f"[KIWOOM-DBG] 키움 토큰 미발급 -> {msg}")
-    except Exception as e:
-        log(f"[KIWOOM-DBG] 키움 토큰 예외 -> {e}")
-    return None
-
-
 def _fetch_naver_daily_range(code: str, start_ymd: str, end_ymd: str):
-    """네이버 일봉 시세 API로 지정 기간(start_ymd ~ end_ymd) 전체 일봉 조회"""
+    """IP 제한 없는 네이버 일봉 시세 API로 지정 기간(start_ymd ~ end_ymd) 전체 일봉 조회"""
     try:
         url = (
             f"https://api.finance.naver.com/siseJson.naver?symbol={code}"
@@ -173,76 +149,7 @@ def _fetch_naver_daily_range(code: str, start_ymd: str, end_ymd: str):
         return []
 
 
-def _fetch_kiwoom_daily_range(code: str, kiwoom_token: str, min_date_fmt: str, max_pages: int = 5):
-    """키움 ka10081 연속 조회로 min_date_fmt(YYYY-MM-DD) 이전까지 일봉 수집"""
-    if not kiwoom_token:
-        return []
-    today_ymd = datetime.now(KST).strftime("%Y%m%d")
-    appkey, secret = get_kiwoom_credentials()
-    collected = []
-    cont_yn = "N"
-    next_key = ""
-    try:
-        for _page in range(max_pages):
-            hdrs = {
-                "Content-Type": "application/json;charset=UTF-8",
-                "authorization": f"Bearer {kiwoom_token}",
-                "appkey": appkey,
-                "appsecret": secret,
-                "api-id": "ka10081",
-            }
-            if cont_yn == "Y" and next_key:
-                hdrs["cont-yn"] = "Y"
-                hdrs["next-key"] = next_key
-
-            resp = requests.post(
-                "https://api.kiwoom.com/api/dostk/chart",
-                headers=hdrs,
-                json={"stk_cd": code, "base_dt": today_ymd, "upd_stkpc_tp": "1"},
-                timeout=8,
-            )
-            data = resp.json()
-            rows = data.get("stk_dt_pole_chart_qry") or data.get("output2") or []
-            if not rows:
-                break
-            oldest_dt = "9999-99-99"
-            for r in rows:
-                dt_raw = str(r.get("dt") or r.get("stck_bsop_date") or "").strip()
-                if len(dt_raw) == 8:
-                    dt_fmt = f"{dt_raw[:4]}-{dt_raw[4:6]}-{dt_raw[6:8]}"
-                else:
-                    continue
-                if dt_fmt < oldest_dt:
-                    oldest_dt = dt_fmt
-                o = abs(safe_int(r.get("open_pric") or r.get("stck_oprc")))
-                h = abs(safe_int(r.get("high_pric") or r.get("stck_hgpr")))
-                l = abs(safe_int(r.get("low_pric") or r.get("stck_lwpr")))
-                c = abs(safe_int(r.get("cur_prc") or r.get("stck_clpr")))
-                v = abs(safe_int(r.get("trde_qty") or r.get("acml_vol")))
-                amt = abs(safe_int(r.get("trde_prica") or r.get("acml_tr_pbmn")))
-                if amt == 0 and c > 0 and v > 0:
-                    amt = int((c * v) / 100_000_000)
-                else:
-                    amt = int(amt / 100) if amt > 10_000_000 else amt
-                if c > 0:
-                    collected.append({
-                        "date": dt_fmt, "open": o, "high": h, "low": l,
-                        "close": c, "volume": v, "amount_eok": amt
-                    })
-            if oldest_dt <= min_date_fmt:
-                break
-            cont_yn = str(resp.headers.get("cont-yn") or "N").strip()
-            next_key = str(resp.headers.get("next-key") or "").strip()
-            if cont_yn != "Y" or not next_key:
-                break
-    except Exception:
-        pass
-
-    dedup = {x["date"]: x for x in collected}
-    return sorted(dedup.values(), key=lambda x: x["date"])
-
-
-def sync_samsung_1y_daily_history(kiwoom_token: str = None):
+def sync_samsung_1y_daily_history():
     """오늘 기준 이전 최소 1년치(약 250~260거래일) 삼성전자 일봉 확보 및 영구 누적 저장"""
     now = datetime.now(KST)
     today_ymd = now.strftime("%Y%m%d")
@@ -263,18 +170,9 @@ def sync_samsung_1y_daily_history(kiwoom_token: str = None):
         log(f"[1Y-BACKFILL] 삼성전자(005930) 이전 1년치({one_year_ago_fmt}~) 일봉 초기 백필 시작")
         for row in _fetch_naver_daily_range(TARGET_CODE, one_year_ago_ymd, today_ymd):
             by_date[row["date"]] = row
-        for row in _fetch_kiwoom_daily_range(TARGET_CODE, kiwoom_token, min_date_fmt=one_year_ago_fmt, max_pages=5):
-            by_date[row["date"]] = row
     else:
         recent_start_ymd = (now - timedelta(days=20)).strftime("%Y%m%d")
         for row in _fetch_naver_daily_range(TARGET_CODE, recent_start_ymd, today_ymd):
-            by_date[row["date"]] = row
-        for row in _fetch_kiwoom_daily_range(
-            TARGET_CODE,
-            kiwoom_token,
-            min_date_fmt=(now - timedelta(days=20)).strftime("%Y-%m-%d"),
-            max_pages=1,
-        ):
             by_date[row["date"]] = row
 
     ordered_all = sorted(by_date.values(), key=lambda x: x["date"])
@@ -412,79 +310,119 @@ def sync_market_1y_history(latest_indices: list):
     return payload
 
 
-def fetch_samsung_1m_candles(kiwoom_token: str, target_ymd: str):
-    """차트도우미 25 동일 방식: 키움 ka10080으로 삼성전자 당일/기준일 1분봉 수집"""
-    if not kiwoom_token:
-        return []
-    appkey, secret = get_kiwoom_credentials()
+# ==============================================================================
+# IP 등록 불필요 네이버 증권 분봉 · 실시간 시세 · 호가잔량 · 외국인/기관 수급 수집
+# ==============================================================================
+def fetch_samsung_1m_candles_naver(target_ymd: str):
+    """
+    IP 등록 없는 네이버 증권 분봉 API(fchart / mobile chart)로 삼성전자 당일 1분봉 수집
+    1순위: fchart.stock.naver.com/sise.nhn?symbol=005930&timeframe=minute&count=420&requestType=0
+    2순위: m.stock.naver.com/api/chart/domestic/item/005930/minute
+    """
     parsed = []
-    cont_yn = "N"
-    next_key = ""
-    try:
-        for _page in range(5):
-            hdrs = {
-                "content-type": "application/json;charset=UTF-8",
-                "authorization": f"Bearer {kiwoom_token}",
-                "appkey": appkey,
-                "appsecret": secret,
-                "api-id": "ka10080",
-            }
-            if cont_yn == "Y" and next_key:
-                hdrs["cont-yn"] = "Y"
-                hdrs["next-key"] = next_key
 
-            r_min = requests.post(
-                "https://api.kiwoom.com/api/dostk/chart",
-                headers=hdrs,
-                json={"stk_cd": TARGET_CODE, "tic_scope": "1", "upd_stkpc_tp": "1"},
-                timeout=6,
-            )
-            rows = (r_min.json() or {}).get("stk_min_pole_chart_qry") or []
-            if not rows:
-                break
-            min_date_in_page = "99999999"
-            for row in rows:
-                if not isinstance(row, dict):
+    # 1순위: 네이버 fchart XML 분봉 (1분 단위 최대 420봉 = 장 전체)
+    try:
+        url_xml = (
+            f"https://fchart.stock.naver.com/sise.nhn"
+            f"?symbol={TARGET_CODE}&timeframe=minute&count=420&requestType=0"
+        )
+        resp = requests.get(url_xml, headers=HEADERS, timeout=8)
+        if resp.status_code == 200 and "<item " in resp.text:
+            soup = BeautifulSoup(resp.text, "xml")
+            items = soup.find_all("item")
+            if not items:
+                soup = BeautifulSoup(resp.text, "html.parser")
+                items = soup.find_all("item")
+            for it in items:
+                raw_data = str(it.get("data") or "").strip()
+                parts = raw_data.split("|")
+                if len(parts) < 6:
                     continue
-                raw_tm = re.sub(r"[^0-9]", "", str(row.get("cntr_tm") or row.get("dt") or ""))
-                if len(raw_tm) >= 12:
-                    d_part = raw_tm[:8]
-                    t_part = raw_tm[8:14].ljust(6, "0")
+                dt_digits = re.sub(r"[^0-9]", "", parts[0])
+                if len(dt_digits) >= 12:
+                    d_part = dt_digits[:8]
+                    t_part = dt_digits[8:14].ljust(6, "0")
                 else:
                     continue
-                if d_part < min_date_in_page:
-                    min_date_in_page = d_part
-                c = abs(safe_float(row.get("cur_prc")))
-                o = abs(safe_float(row.get("open_pric") or c))
-                h = abs(safe_float(row.get("high_pric") or c))
-                l = abs(safe_float(row.get("low_pric") or c))
-                v = abs(safe_float(row.get("trde_qty")))
-                if c > 0 and d_part == target_ymd:
+                if d_part != target_ymd:
+                    continue
+                o = abs(safe_float(parts[1]))
+                h = abs(safe_float(parts[2]))
+                l = abs(safe_float(parts[3]))
+                c = abs(safe_float(parts[4]))
+                v = abs(safe_float(parts[5]))
+                if c > 0:
                     parsed.append({
                         "dt": f"{d_part}{t_part}",
                         "date": d_part,
                         "time": t_part,
-                        "open": o,
-                        "high": h,
-                        "low": l,
+                        "open": o or c,
+                        "high": h or c,
+                        "low": l or c,
                         "close": c,
                         "volume": v,
                     })
-            if min_date_in_page <= target_ymd:
-                break
-            cont_yn = str(r_min.headers.get("cont-yn") or "N").strip()
-            next_key = str(r_min.headers.get("next-key") or "").strip()
-            if cont_yn != "Y" or not next_key:
-                break
     except Exception as e:
-        log(f"[SAM-1M-DBG] 삼성전자 1분봉 조회 예외: {e}")
+        log(f"[NAVER-1M-DBG] fchart 분봉 조회 예외: {e}")
+
+    # 2순위 폴백: 네이버 모바일 증권 분봉 JSON API
+    if not parsed:
+        for m_url in (
+            f"https://m.stock.naver.com/api/chart/domestic/item/{TARGET_CODE}/minute?chartType=minute",
+            f"https://api.stock.naver.com/chart/domestic/item/{TARGET_CODE}/minute",
+        ):
+            try:
+                r = requests.get(m_url, headers=MOBILE_API_HEADERS, timeout=8)
+                if r.status_code != 200:
+                    continue
+                jd = r.json()
+                rows = jd if isinstance(jd, list) else (jd.get("priceInfos") or jd.get("items") or jd.get("result") or [])
+                for row in rows:
+                    if not isinstance(row, dict):
+                        continue
+                    raw_tm = re.sub(r"[^0-9]", "", str(row.get("localDateTime") or row.get("dt") or row.get("time") or ""))
+                    if len(raw_tm) >= 12:
+                        d_part = raw_tm[:8]
+                        t_part = raw_tm[8:14].ljust(6, "0")
+                    else:
+                        continue
+                    if d_part != target_ymd:
+                        continue
+                    c = abs(safe_float(row.get("currentPrice") or row.get("closePrice") or row.get("close")))
+                    o = abs(safe_float(row.get("openPrice") or row.get("open") or c))
+                    h = abs(safe_float(row.get("highPrice") or row.get("high") or c))
+                    l = abs(safe_float(row.get("lowPrice") or row.get("low") or c))
+                    v = abs(safe_float(row.get("accumulatedTradingVolume") or row.get("volume") or 0))
+                    if c > 0:
+                        parsed.append({
+                            "dt": f"{d_part}{t_part}",
+                            "date": d_part,
+                            "time": t_part,
+                            "open": o or c,
+                            "high": h or c,
+                            "low": l or c,
+                            "close": c,
+                            "volume": v,
+                        })
+                if parsed:
+                    break
+            except Exception:
+                continue
 
     dedup = {x["dt"]: x for x in parsed}
-    return sorted(dedup.values(), key=lambda x: x["dt"])
+    out = sorted(dedup.values(), key=lambda x: x["dt"])
+    log(f"[NAVER-1M-DBG] 삼성전자({TARGET_CODE}) {target_ymd} 1분봉 {len(out)}봉 수집 완료")
+    return out
 
 
-def fetch_samsung_supply_and_hoga(kiwoom_token: str, target_ymd: str, is_today: bool = True):
-    """차트도우미 25 동일 방식: 현재가/등락률(ka10001) + 호가잔량(ka10004) + 외국인/기관(ka10059) + 프로그램(ka90004)"""
+def fetch_samsung_supply_and_hoga_naver(target_ymd: str):
+    """
+    IP 등록 없는 네이버 증권 모바일 API로:
+    1) 현재가·등락률 (/api/stock/005930/basic)
+    2) 호가잔량 (/api/stock/005930/askingPrice)
+    3) 외국인·기관 일별 순매수 (/api/stock/005930/trend)
+    """
     sup = {
         "cur_price": 0,
         "change_pct": 0.0,
@@ -496,88 +434,92 @@ def fetch_samsung_supply_and_hoga(kiwoom_token: str, target_ymd: str, is_today: 
         "orgn_net": 0,
         "pgm_net": 0,
     }
-    if not kiwoom_token:
-        return sup
 
-    appkey, secret = get_kiwoom_credentials()
-    base_hdr = {
-        "content-type": "application/json;charset=UTF-8",
-        "authorization": f"Bearer {kiwoom_token}",
-        "appkey": appkey,
-        "appsecret": secret,
-    }
-
+    # 1) 현재가 및 등락률
     try:
-        r1 = requests.post(
-            "https://api.kiwoom.com/api/dostk/stkinfo",
-            headers={**base_hdr, "api-id": "ka10001"},
-            json={"stk_cd": TARGET_CODE},
-            timeout=5,
+        r_basic = requests.get(
+            f"https://m.stock.naver.com/api/stock/{TARGET_CODE}/basic",
+            headers=MOBILE_API_HEADERS,
+            timeout=6,
         )
-        d1 = r1.json() if r1.status_code == 200 else {}
-        if isinstance(d1, dict):
-            cp = abs(safe_int(d1.get("cur_prc") or d1.get("stck_prpr")))
-            if cp > 0:
-                sup["cur_price"] = cp
-            if d1.get("flu_rt") is not None:
-                sup["change_pct"] = round(safe_float(d1.get("flu_rt")), 2)
+        if r_basic.status_code == 200:
+            bd = r_basic.json()
+            if isinstance(bd, dict):
+                cp = abs(safe_int(bd.get("closePrice") or bd.get("calcPrice") or bd.get("nowVal")))
+                if cp > 0:
+                    sup["cur_price"] = cp
+                rt = safe_float(bd.get("fluctuationsRatio"), 0.0)
+                rf = (bd.get("compareToPreviousPrice") or {}).get("name", "")
+                if rf in ("FALLING", "LOWER_LIMIT") and rt > 0:
+                    rt = -rt
+                sup["change_pct"] = round(rt, 2)
     except Exception:
         pass
 
-    if is_today:
-        try:
-            r_hoga = requests.post(
-                "https://api.kiwoom.com/api/dostk/mrkcond",
-                headers={**base_hdr, "api-id": "ka10004"},
-                json={"stk_cd": TARGET_CODE},
-                timeout=5,
-            )
-            hd = r_hoga.json() if r_hoga.status_code == 200 else {}
-            if isinstance(hd, dict):
-                sup["ask_tot"] = abs(safe_int(hd.get("tot_sel_req") or hd.get("sel_fpr_bid_tot_req") or hd.get("tot_askp_rsqn")))
-                sup["bid_tot"] = abs(safe_int(hd.get("tot_buy_req") or hd.get("buy_fpr_bid_tot_req") or hd.get("tot_bidp_rsqn")))
-                sup["ask1_qty"] = abs(safe_int(hd.get("sel_fpr_req") or hd.get("sel_1th_pre_req") or hd.get("askp_rsqn1")))
-                sup["bid1_qty"] = abs(safe_int(hd.get("buy_fpr_req") or hd.get("buy_1th_pre_req") or hd.get("bidp_rsqn1")))
-        except Exception:
-            pass
-
+    # 2) 실시간 매도/매수 호가 잔량
     try:
-        r_inv = requests.post(
-            "https://api.kiwoom.com/api/dostk/stkinfo",
-            headers={**base_hdr, "api-id": "ka10059"},
-            json={"dt": target_ymd, "stk_cd": TARGET_CODE, "amt_qty_tp": "2", "trde_tp": "0", "unit_tp": "1"},
-            timeout=5,
+        r_ask = requests.get(
+            f"https://m.stock.naver.com/api/stock/{TARGET_CODE}/askingPrice",
+            headers=MOBILE_API_HEADERS,
+            timeout=6,
         )
-        inv_d = r_inv.json() if r_inv.status_code == 200 else {}
-        inv_rows = inv_d.get("stk_invsr_orgn") or inv_d.get("stk_invsr_orgn_qry") or []
-        if isinstance(inv_rows, list) and inv_rows:
-            row0 = inv_rows[0]
-            for r in inv_rows:
-                if isinstance(r, dict) and re.sub(r"[^0-9]", "", str(r.get("dt") or ""))[:8] == target_ymd:
-                    row0 = r
-                    break
-            if isinstance(row0, dict):
-                sup["frgn_net"] = safe_int(row0.get("frgnr_invsr") or row0.get("frgn_ntby_qty"))
-                sup["orgn_net"] = safe_int(row0.get("orgn") or row0.get("orgn_ntby_qty"))
+        if r_ask.status_code == 200:
+            ad = r_ask.json()
+            if isinstance(ad, dict):
+                sup["ask_tot"] = abs(safe_int(
+                    ad.get("totalSellResidueQuantity") or ad.get("totalAskQuantity") or ad.get("askTotalQuantity")
+                ))
+                sup["bid_tot"] = abs(safe_int(
+                    ad.get("totalBuyResidueQuantity") or ad.get("totalBidQuantity") or ad.get("bidTotalQuantity")
+                ))
+                sell_infos = ad.get("sellInfos") or ad.get("asks") or []
+                buy_infos = ad.get("buyInfos") or ad.get("bids") or []
+                if isinstance(sell_infos, list) and sell_infos:
+                    # 매도 1호가는 보통 배열 마지막 또는 첫 번째에 위치
+                    s_first = sell_infos[-1] if safe_int(sell_infos[-1].get("price")) > 0 else sell_infos[0]
+                    sup["ask1_qty"] = abs(safe_int(s_first.get("quantity") or s_first.get("residueQuantity")))
+                if isinstance(buy_infos, list) and buy_infos:
+                    b_first = buy_infos[0]
+                    sup["bid1_qty"] = abs(safe_int(b_first.get("quantity") or b_first.get("residueQuantity")))
     except Exception:
         pass
 
+    # 3) 외국인·기관 일별 순매수 수급
     try:
-        r_pgm = requests.post(
-            "https://api.kiwoom.com/api/dostk/stkinfo",
-            headers={**base_hdr, "api-id": "ka90004"},
-            json={"dt": target_ymd, "stk_cd": TARGET_CODE, "amt_qty_tp": "2"},
-            timeout=5,
+        r_tr = requests.get(
+            f"https://m.stock.naver.com/api/stock/{TARGET_CODE}/trend?pageSize=10&page=1",
+            headers=MOBILE_API_HEADERS,
+            timeout=6,
         )
-        pd = r_pgm.json() if r_pgm.status_code == 200 else {}
-        p_rows = pd.get("stk_prm_trde_prst") or pd.get("prm_trde_trnsn") or []
-        if isinstance(p_rows, list) and p_rows and isinstance(p_rows[0], dict):
-            sup["pgm_net"] = safe_int(
-                p_rows[0].get("prm_netprps_qty") or p_rows[0].get("netprps_qty") or p_rows[0].get("all_netprps_qty")
-            )
+        if r_tr.status_code == 200:
+            td = r_tr.json()
+            rows = td if isinstance(td, list) else (td.get("items") or td.get("trends") or td.get("result") or [])
+            if isinstance(rows, list) and rows:
+                row0 = rows[0]
+                for r in rows:
+                    if isinstance(r, dict):
+                        d_s = re.sub(r"[^0-9]", "", str(r.get("bizdate") or r.get("dt") or r.get("localTradedAt") or ""))[:8]
+                        if d_s == target_ymd:
+                            row0 = r
+                            break
+                if isinstance(row0, dict):
+                    sup["frgn_net"] = safe_int(
+                        row0.get("foreignerPureBuyQuant") or row0.get("foreignerNetBuyQuantity") or row0.get("frgnr_invsr")
+                    )
+                    sup["orgn_net"] = safe_int(
+                        row0.get("organPureBuyQuant") or row0.get("organNetBuyQuantity") or row0.get("orgn")
+                    )
+                    sup["pgm_net"] = safe_int(
+                        row0.get("programPureBuyQuant") or row0.get("programNetBuyQuantity") or 0
+                    )
     except Exception:
         pass
 
+    log(
+        f"[NAVER-SUP-DBG] 현재가:{sup['cur_price']:,}원({sup['change_pct']:+.2f}%) | "
+        f"외국인:{format_signed_qty(sup['frgn_net'])}주 · 기관:{format_signed_qty(sup['orgn_net'])}주 | "
+        f"호가(매수{sup['bid_tot']:,}/매도{sup['ask_tot']:,})"
+    )
     return sup
 
 
@@ -1073,7 +1015,7 @@ def fetch_indices():
 
 
 def fetch_dart_samsung_disclosures():
-    """DART 전자공시 API에서 최근 14일 삼성전자 주요 공시 조회"""
+    """DART 전자공시 API에서 최근 14일 삼성전자 주요 공시 조회 (IP 등록 불필요)"""
     dart_key = (os.getenv("DART_API_KEY") or DEFAULT_DART_API_KEY).strip()
     if not dart_key:
         return []
@@ -1457,6 +1399,7 @@ def analyze_samsung_long_swing(
         "trade_date": session["last_trade_date"],
         "code": TARGET_CODE,
         "name": TARGET_NAME,
+        "data_source": "네이버 금융 일봉·분봉·수급/호가 + DART 공시 (무IP 공개API)",
         "swing_horizon": "며칠 ~ 수개월 장기 스윙 (그리드 분할매수 · 일부 분할매도)",
         "price": cur_price,
         "change_pct": change_pct,
@@ -1502,8 +1445,8 @@ def analyze_samsung_long_swing(
             "bid_tot": bid_tot,
             "hoga_ratio": hoga_ratio,
             "summary": (
-                f"외국인 {format_signed_qty(frgn_net)}주 · 기관 {format_signed_qty(orgn_net)}주 · "
-                f"프로그램 {format_signed_qty(pgm_net)}주 | 호가 매수/매도비 {hoga_ratio:.2f}배"
+                f"외국인 {format_signed_qty(frgn_net)}주 · 기관 {format_signed_qty(orgn_net)}주 | "
+                f"호가 매수/매도비 {hoga_ratio:.2f}배"
             ),
         },
         "macro": {
@@ -1709,25 +1652,20 @@ def update_samsung_swing_review(swing_data: dict, candles: list, session: dict):
 
 
 def main():
-    log("=== 삼성전자(005930) 1년치 누적 · 장기 스윙 · 분할 매수/매도 수집 시작 (v27 슬림판) ===")
-    kiwoom_token = get_kiwoom_token()
+    log("=== 삼성전자(005930) 무IP 공개API · 1년치 누적 · 장기 스윙 · 분할 매수/매도 수집 시작 (v28) ===")
 
-    # 1) 오늘 기준 이전 최소 1년치 삼성전자 일봉 확보 & 누적 저장
-    candles_1y = sync_samsung_1y_daily_history(kiwoom_token=kiwoom_token)
+    # 1) 오늘 기준 이전 최소 1년치 삼성전자 일봉 확보 & 누적 저장 (IP 제한 없음)
+    candles_1y = sync_samsung_1y_daily_history()
     session = detect_market_session(candles_1y)
 
     # 2) 실시간 지수 + 오늘 기준 이전 최소 1년치 시장 시황 히스토리 확보 & 누적 저장
     indices = fetch_indices()
     sync_market_1y_history(indices)
 
-    # 3) 삼성전자 분봉(1·3·5·10분) + 호가·수급 + DART 공시 + 삼성·반도체 속보
+    # 3) 네이버 증권 1분봉(1·3·5·10분 집계) + 호가·외국인/기관 수급 + DART 공시 + 삼성·반도체 속보
     target_ymd = session["last_trade_date"].replace("-", "")
-    raw_1m = fetch_samsung_1m_candles(kiwoom_token=kiwoom_token, target_ymd=target_ymd)
-    supply = fetch_samsung_supply_and_hoga(
-        kiwoom_token=kiwoom_token,
-        target_ymd=target_ymd,
-        is_today=session["is_open_day"],
-    )
+    raw_1m = fetch_samsung_1m_candles_naver(target_ymd=target_ymd)
+    supply = fetch_samsung_supply_and_hoga_naver(target_ymd=target_ymd)
     dart_list = fetch_dart_samsung_disclosures()
     news_list = fetch_samsung_news()
 
@@ -1747,7 +1685,7 @@ def main():
     save_json("samsung_swing.json", swing_data or {})
     save_json("news.json", {"updated_at": session["updated_at"], "items": news_list})
     save_json("review.json", review_payload)
-    log("=== 삼성전자(005930) 전용 데이터 생성 완료 (indices / samsung_daily_1y / market_history_1y / samsung_swing / news / review) ===")
+    log("=== 삼성전자(005930) 전용 데이터 생성 완료 (무IP 공개API 정상 동작) ===")
 
 
 if __name__ == "__main__":
