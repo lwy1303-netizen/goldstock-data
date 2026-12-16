@@ -1,24 +1,25 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-삼성전자(005930) 전용 1년치 누적 · 장기 스윙 · 현실적 분할 매수/매도 수집기 (v29 무IP 공개API판)
+삼성전자(005930) 전용 1년치 누적 · 장기 스윙 · 현실적 분할 매수/매도 수집기 (v29.1 무IP 공개API판)
 - 고정 IP 등록이 필수인 키움 REST API 완전 제거 (GitHub Actions 유동 IP 환경 100% 호환)
 - 네이버 금융 일봉(1년치 백필 & 증분 누적) + 장중 1분봉(1/3/5/10분봉 변환) + 투자자 수급 + 주요 지수/환율
 - DART 전자공시 API + 삼성전자/거시 핵심 속보 수집
-- v29 개선사항:
-  1) 비현실적이던 1년 고저점(-25% / +99%) 기반 그리드를 최근 1·3개월 지지·저항 + 20/60/120일선 + ATR 기반 현실적 4단계 분할 매수/매도선으로 재설계
-  2) 동일 거래일 스냅샷 갱신 시 초기 0값(수급/분봉 미수집 상태)이 남지 않고 최신 수급·분봉 데이터로 덮어쓰기 업데이트
-  3) 삼성전자·반도체·거시 경제 중심 뉴스 필터 정밀화
+- v29.1 수정:
+  1) build_realistic_swing_plan 내 prog_net NameError 수정 (quote_info.get("prog_net", 0))
+  2) 네이버 fchart 1분봉 응답의 'null' 값 예외 처리 및 XMLParsedAsHTMLWarning 경고 제거
 """
 
 import json
 import os
 import re
-import time
 import urllib.parse
+import warnings
 from datetime import datetime, timedelta, timezone
 import requests
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
+
+warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
 
 KST = timezone(timedelta(hours=9))
 DATA_DIR = "data"
@@ -74,6 +75,18 @@ def round_krx_tick(price):
     return (p // 1000) * 1000
 
 
+def safe_float(val, default=0.0):
+    if val is None:
+        return default
+    s = str(val).strip().replace(",", "").replace("+", "")
+    if not s or s.lower() in ("null", "none", "nan", "-"):
+        return default
+    try:
+        return float(s)
+    except Exception:
+        return default
+
+
 def fetch_samsung_daily_1y():
     """네이버 금융 siseJson으로 약 400일치 일봉을 받아 기존 1년 누적 파일과 병합"""
     hist_path = os.path.join(DATA_DIR, "samsung_daily_1y.json")
@@ -97,11 +110,11 @@ def fetch_samsung_daily_1y():
             dt_fmt = f"{dt_raw[:4]}-{dt_raw[4:6]}-{dt_raw[6:8]}"
             bar_map[dt_fmt] = {
                 "date": dt_fmt,
-                "open": int(float(o_s)),
-                "high": int(float(h_s)),
-                "low": int(float(l_s)),
-                "close": int(float(c_s)),
-                "volume": int(float(v_s)),
+                "open": int(safe_float(o_s)),
+                "high": int(safe_float(h_s)),
+                "low": int(safe_float(l_s)),
+                "close": int(safe_float(c_s)),
+                "volume": int(safe_float(v_s)),
             }
     except Exception as e:
         log(f"[1Y-WARN] 일봉 조회 예외: {e}")
@@ -137,10 +150,8 @@ def fetch_realtime_quote_and_supply():
         r_basic = requests.get(f"https://m.stock.naver.com/api/stock/{STOCK_CODE}/basic", headers=HEADERS, timeout=10)
         if r_basic.status_code == 200:
             jb = r_basic.json()
-            px_str = str(jb.get("closePrice", "0")).replace(",", "")
-            rt_str = str(jb.get("fluctuationsRatio", "0")).replace(",", "")
-            cur_price = int(float(px_str or 0))
-            change_pct = float(rt_str or 0.0)
+            cur_price = int(safe_float(jb.get("closePrice", 0)))
+            change_pct = safe_float(jb.get("fluctuationsRatio", 0.0))
     except Exception as e:
         log(f"[NAVER-BASIC-WARN] 현재가 조회 예외: {e}")
 
@@ -151,10 +162,8 @@ def fetch_realtime_quote_and_supply():
             deal_trends = ji.get("dealTrendInfos", [])
             if deal_trends and isinstance(deal_trends, list):
                 latest = deal_trends[0]
-                f_str = str(latest.get("foreignerPureBuyQuant", "0")).replace(",", "").replace("+", "")
-                o_str = str(latest.get("organPureBuyQuant", "0")).replace(",", "").replace("+", "")
-                frgn_net = int(float(f_str or 0))
-                orgn_net = int(float(o_str or 0))
+                frgn_net = int(safe_float(latest.get("foreignerPureBuyQuant", 0)))
+                orgn_net = int(safe_float(latest.get("organPureBuyQuant", 0)))
     except Exception as e:
         log(f"[NAVER-SUP-WARN] 수급 조회 예외: {e}")
 
@@ -171,7 +180,7 @@ def fetch_realtime_quote_and_supply():
 
 
 def fetch_intraday_1m_bars(trade_ymd):
-    """네이버 fchart에서 1분봉 수집 (html.parser 사용으로 xml 파서 경고 제거)"""
+    """네이버 fchart에서 1분봉 수집 ('null' 값 안전 처리)"""
     bars_1m = []
     try:
         url = f"https://fchart.stock.naver.com/sise.nhn?symbol={STOCK_CODE}&timeframe=minute&count=600&requestType=0"
@@ -182,15 +191,23 @@ def fetch_intraday_1m_bars(trade_ymd):
             parts = data_attr.split("|")
             if len(parts) >= 6:
                 ts, o_s, h_s, l_s, c_s, v_s = parts[:6]
-                if ts.startswith(trade_ymd):
-                    bars_1m.append({
-                        "time": ts,
-                        "open": int(float(o_s)),
-                        "high": int(float(h_s)),
-                        "low": int(float(l_s)),
-                        "close": int(float(c_s)),
-                        "volume": int(float(v_s)),
-                    })
+                if not ts.startswith(trade_ymd):
+                    continue
+                c_val = int(safe_float(c_s))
+                if c_val <= 0:
+                    continue
+                o_val = int(safe_float(o_s)) or c_val
+                h_val = int(safe_float(h_s)) or c_val
+                l_val = int(safe_float(l_s)) or c_val
+                v_val = int(safe_float(v_s))
+                bars_1m.append({
+                    "time": ts,
+                    "open": o_val,
+                    "high": h_val,
+                    "low": l_val,
+                    "close": c_val,
+                    "volume": v_val,
+                })
     except Exception as e:
         log(f"[NAVER-1M-WARN] 1분봉 조회 예외: {e}")
 
@@ -268,8 +285,8 @@ def build_timeframe_signals(bars_1m):
 
 def build_realistic_swing_plan(daily_bars, quote_info, tf_signals):
     """
-    v29 현실적 장기 스윙 분할 매수/매도 그리드 산출:
-    - 기존 1년 최고/최저(-25% / +99%) 대신 최근 1개월(22일)·3개월(65일) 저점/고점 + 20/60/120일 이평선 + 20일 ATR 기준으로 현실적인 4단계 구간 계산
+    v29.1 현실적 장기 스윙 분할 매수/매도 그리드 산출:
+    - 최근 1개월(22일)·3개월(65일) 저점/고점 + 20/60/120일 이평선 + 20일 ATR 기준 4단계 구간 계산
     """
     latest_bar = daily_bars[-1]
     trade_date = latest_bar["date"]
@@ -441,8 +458,9 @@ def build_realistic_swing_plan(daily_bars, quote_info, tf_signals):
     elif ma20_gap >= 5.0:
         sell_score += 15
 
-    frgn_net = quote_info["frgn_net"]
-    orgn_net = quote_info["orgn_net"]
+    frgn_net = quote_info.get("frgn_net", 0)
+    orgn_net = quote_info.get("orgn_net", 0)
+    prog_net = quote_info.get("prog_net", 0)
     if frgn_net <= -2000000:
         buy_score -= 12
     elif frgn_net >= 500000:
@@ -512,8 +530,8 @@ def build_realistic_swing_plan(daily_bars, quote_info, tf_signals):
             "frgn_net": frgn_net,
             "orgn_net": orgn_net,
             "prog_net": prog_net,
-            "bid_tot": quote_info["bid_tot"],
-            "ask_tot": quote_info["ask_tot"],
+            "bid_tot": quote_info.get("bid_tot", 0),
+            "ask_tot": quote_info.get("ask_tot", 0),
         },
         "intraday_timeframes": tf_signals,
         "buy_levels": buy_levels,
@@ -541,8 +559,7 @@ def fetch_indices_and_history():
                 continue
             j = r.json()
             px = j.get("closePrice") or j.get("calcPrice") or "-"
-            rt_raw = str(j.get("fluctuationsRatio") or "0").replace(",", "").replace("%", "")
-            rt_num = float(rt_raw or 0.0)
+            rt_num = safe_float(j.get("fluctuationsRatio", 0.0))
             sign = "+" if rt_num > 0 else ""
             items.append({
                 "name": name,
@@ -751,7 +768,7 @@ def update_swing_history_and_review(swing_data, daily_bars):
 
 
 def main():
-    log("=== 삼성전자(005930) 무IP 공개API · 1년치 누적 · 현실적 장기스윙 분할 매수/매도 수집 시작 (v29) ===")
+    log("=== 삼성전자(005930) 무IP 공개API · 1년치 누적 · 현실적 장기스윙 분할 매수/매도 수집 시작 (v29.1) ===")
     daily_bars = fetch_samsung_daily_1y()
     if not daily_bars:
         log("[ERROR] 일봉 데이터가 비어 있어 중단합니다.")
@@ -768,7 +785,7 @@ def main():
     fetch_indices_and_history()
     fetch_dart_and_news()
     update_swing_history_and_review(swing_data, daily_bars)
-    log("=== 삼성전자(005930) 전용 데이터 생성 완료 (v29 현실적 분할그리드 적용) ===")
+    log("=== 삼성전자(005930) 전용 데이터 생성 완료 (v29.1 현실적 분할그리드 적용) ===")
 
 
 if __name__ == "__main__":
