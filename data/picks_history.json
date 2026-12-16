@@ -540,6 +540,76 @@
         "risk": "단기 이격 과열/장대음봉·윗꼬리 부담(추격 금지)"
       }
     ],
-    "reviewed": false
+    "reviewed": true,
+    "summary": {
+      "date": "2026-12-16",
+      "total": 3,
+      "win": 1,
+      "loss": 1,
+      "flat": 0,
+      "avoid": 1,
+      "win_rate": 50.0,
+      "ctx_header": "[CTX:2026-12-16|EOD_EXIT|REGIME:역풍 · 당일청산 보수대응|WIN:1|LOSS:1|FLAT:0|AVOID:1|WINRATE:50.0%]",
+      "briefing": "[CTX:2026-12-16|EOD_EXIT|REGIME:역풍 · 당일청산 보수대응|WIN:1|LOSS:1|FLAT:0|AVOID:1|WINRATE:50.0%] 개선액션: 당일 청산 기준 목표·손절 밴드가 유효함. 대장주 및 20일 거래량 배수 우위 종목 비중 유지 권장.",
+      "items": [
+        {
+          "code": "036800",
+          "name": "나이스정보통신",
+          "theme": "애플페이",
+          "grade": "C",
+          "ref_price": 8150,
+          "target_pct": 5.4,
+          "stop_pct": 3.8,
+          "open": 8570,
+          "high": 8570,
+          "low": 7880,
+          "close": 7880,
+          "high_pct": 5.15,
+          "low_pct": -3.31,
+          "close_pct": -3.31,
+          "verdict_tag": "EOD_LOSS",
+          "verdict_label": "당일청산 손실 (-3.31%)",
+          "ai_line": "나이스정보통신(036800) [C등급] 기준 8,150원 | 목표 +5.4% / 손절 -3.8% | 실제 고가 8,570원(+5.15%) · 저가 7,880원(-3.31%) · 종가 7,880원(-3.31%) -> [EOD_LOSS]"
+        },
+        {
+          "code": "046440",
+          "name": "KG파이낸셜",
+          "theme": "애플페이",
+          "grade": "C",
+          "ref_price": 4295,
+          "target_pct": 2.6,
+          "stop_pct": 1.8,
+          "open": 4380,
+          "high": 4430,
+          "low": 4280,
+          "close": 4365,
+          "high_pct": 3.14,
+          "low_pct": -0.35,
+          "close_pct": 1.63,
+          "verdict_tag": "TARGET_HIT",
+          "verdict_label": "목표도달 (+2.6%)",
+          "ai_line": "KG파이낸셜(046440) [C등급] 기준 4,295원 | 목표 +2.6% / 손절 -1.8% | 실제 고가 4,430원(+3.14%) · 저가 4,280원(-0.35%) · 종가 4,365원(+1.63%) -> [TARGET_HIT]"
+        },
+        {
+          "code": "053580",
+          "name": "웹케시",
+          "theme": "지역화폐",
+          "grade": "D",
+          "ref_price": 9690,
+          "target_pct": 4.9,
+          "stop_pct": 4.0,
+          "open": 9300,
+          "high": 10470,
+          "low": 9120,
+          "close": 9720,
+          "high_pct": 8.05,
+          "low_pct": -5.88,
+          "close_pct": 0.31,
+          "verdict_tag": "AVOID_OK",
+          "verdict_label": "관망적중 (과열추격 회피)",
+          "ai_line": "웹케시(053580) [D등급] 기준 9,690원 | 목표 +4.9% / 손절 -4.0% | 실제 고가 10,470원(+8.05%) · 저가 9,120원(-5.88%) · 종가 9,720원(+0.31%) -> [AVOID_OK]"
+        }
+      ]
+    }
   }
 }
