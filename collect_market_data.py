@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-삼성전자(005930) 전용 1년치 누적 · 장기 스윙 · 현실적 분할 매수/매도 수집기 (v29.4 뉴스 영구누적 + 핵심필터 + 공시보완)
+삼성전자(005930) 전용 1년치 누적 · 장기 스윙 · 현실적 분할 매수/매도 수집기 (v29.5 종가 기준 방어선 이탈 복기 판정 적용)
 - 네이버 검색("삼성전자 주가") 및 네이버 금융 KRX 정규장 기준 체결가(174,800원 등) 우선 반영 + NXT 애프터마켓 시세 보조 기록
 - 뉴스·공시 영구 누적 저장: 매 실행 시 이전 수집 기사(data/news_archive.json)를 지우지 않고 누적 병합(중복 제거, 최신순 정렬, 최대 500건 보관)
 - 삼성전자·반도체·메모리·거시 핵심 뉴스 필터 적용 및 무관한 앱·생활 통계 기사 제외
-- 무키 전자공시 자동 수집 + 뉴스 원문 링크/시각 100% 연결
+- 복기 판정 기준 개선 (v29.5):
+  * 적중(win): 추적 기간 중 일봉 최고가(high) >= 1차 일부익절가(s1) 도달 시 적중
+  * 예측 실패(loss): 1차 익절 미도달 상태에서 일봉 종가(close) < 방어선(defense) 마감 시 실패 (장중 일시적 꼬리 이탈 노이즈 제외)
 """
 
 import json
@@ -642,7 +644,6 @@ def is_relevant_samsung_news(title, body):
     if any(ck in t for ck in core_title_kws):
         return True
 
-    # 제목에 직접 없더라도 본문에 삼성전자/반도체 핵심 주제가 명확히 있는 경우만 허용
     if ("삼성전자" in tb or "반도체" in tb or "HBM" in tb) and not any(bk in tb for bk in block_title_kws):
         return True
 
@@ -688,7 +689,6 @@ def fetch_dart_and_news():
         except Exception as e:
             log(f"[DART-WARN] OpenDART 공시 수집 예외: {e}")
 
-    # 네이버 금융 종목토론·공시 페이지에서 공시 항목 보완 수집
     if not any(x.get("source") == "DART 공시" for x in fresh_items):
         try:
             n_disc_url = f"https://finance.naver.com/item/news_notice.naver?code={STOCK_CODE}&page=1"
@@ -778,7 +778,6 @@ def fetch_dart_and_news():
     except Exception as e:
         log(f"[NEWS-WARN] 뉴스 수집 예외: {e}")
 
-    # 기존 영구 저장소(news_archive.json)에 새 항목 병합 (기존 항목 유지 + 최신값 갱신)
     for item in fresh_items:
         k = (item.get("title") or "").strip()
         if not k:
@@ -791,7 +790,6 @@ def fetch_dart_and_news():
                 item["url"] = prev["url"]
         archived_map[k] = item
 
-    # 최신순 정렬 후 최대 500건 영구 보관
     merged_all = sorted(
         archived_map.values(),
         key=lambda x: str(x.get("ts_key") or ""),
@@ -804,7 +802,6 @@ def fetch_dart_and_news():
         "items": merged_all,
     })
 
-    # 대시보드 news.json에는 최신·영구 누적 기사 50건 제공 (기존 기사 사라지지 않고 누적 유지)
     display_items = merged_all[:50]
     save_json(os.path.join(DATA_DIR, "news.json"), {
         "updated_at": now_kst().strftime("%Y-%m-%d %H:%M:%S"),
@@ -816,7 +813,11 @@ def fetch_dart_and_news():
 
 
 def update_swing_history_and_review(swing_data, daily_bars):
-    """동일 거래일 스냅샷 갱신 및 장기 스윙 복기·AI 공유 멘트 생성"""
+    """
+    동일 거래일 스냅샷 갱신 및 장기 스윙 복기·AI 공유 멘트 생성 (v29.5 종가 기준 방어선 이탈 판정)
+    - 적중(win): 추적 기간 내 일봉 최고가(high) >= 1차 일부익절가(s1)
+    - 예측 실패(loss): 1차 익절 미도달 상태에서 일봉 종가(close) < 방어선(defense) 마감
+    """
     hist_path = os.path.join(DATA_DIR, "samsung_swing_history.json")
     hist = load_json(hist_path, {"items": []})
     items = hist.get("items", [])
@@ -870,10 +871,10 @@ def update_swing_history_and_review(swing_data, daily_bars):
         if not after_bars:
             continue
         max_h = max(b["high"] for b in after_bars)
-        min_l = min(b["low"] for b in after_bars)
+        min_close = min(b["close"] for b in after_bars)
         if max_h >= sn["s1"]:
             win_cnt += 1
-        elif min_l < sn["defense"]:
+        elif min_close < sn["defense"]:
             loss_cnt += 1
 
     total_cnt = len(items)
@@ -883,26 +884,27 @@ def update_swing_history_and_review(swing_data, daily_bars):
     after_cur = [b for b in daily_bars if b["date"] >= cur_sn["date"]]
     tr_h = max((b["high"] for b in after_cur), default=latest_high)
     tr_l = min((b["low"] for b in after_cur), default=latest_low)
+    tr_min_close = min((b["close"] for b in after_cur), default=latest_close)
     base_p = max(1, cur_sn["price"])
     h_pct = (tr_h - base_p) / base_p * 100.0
     l_pct = (tr_l - base_p) / base_p * 100.0
     c_pct = (latest_close - base_p) / base_p * 100.0
 
     if tr_h >= cur_sn["s1"]:
-        verdict_txt = f"🎯 1차 일부익절({cur_sn['s1']:,}원) 도달 성공"
-    elif tr_l < cur_sn["defense"]:
-        verdict_txt = f"⚠️ 방어선({cur_sn['defense']:,}원) 이탈 — 예측 실패 복기 대상"
+        verdict_txt = f"🎯 1차 일부익절({cur_sn['s1']:,}원) 도달 성공 (적중)"
+    elif tr_min_close < cur_sn["defense"]:
+        verdict_txt = f"⚠️ 종가 기준 방어선({cur_sn['defense']:,}원) 이탈 (최저종가 {tr_min_close:,}원) — 예측 실패 복기 대상"
     else:
-        verdict_txt = f"⏳ 스윙진행중 ({len(after_cur)}일차 {c_pct:+.2f}%)"
+        verdict_txt = f"⏳ 스윙진행중 ({len(after_cur)}일차 {c_pct:+.2f}% · 종가 방어선 유지)"
 
     ai_prompt = "\n".join([
         f"================ [삼성전자(005930) 장기스윙 복기 리포트 · {cur_sn['date']}] ================",
         f"1. 당시 판단: {cur_sn['action_badge']} (KRX기준가 {base_p:,}원 | 매수점수 {cur_sn['buy_score']}점 / 매도점수 {cur_sn['sell_score']}점)",
-        f"2. 설정 구간: 1차분할매수 {cur_sn['b1']:,}원 / 2차 {cur_sn['b2']:,}원 | 1차일부익절 {cur_sn['s1']:,}원 / 2차 {cur_sn['s2']:,}원 | 방어선 {cur_sn['defense']:,}원",
+        f"2. 설정 구간: 1차분할매수 {cur_sn['b1']:,}원 / 2차 {cur_sn['b2']:,}원 | 1차일부익절 {cur_sn['s1']:,}원 / 2차 {cur_sn['s2']:,}원 | 종가방어선 {cur_sn['defense']:,}원",
         f"3. 당시 지표: 6개월위치 {cur_sn['pos_6m']:.1f}% | 20일선이격 {cur_sn['ma20_gap']:+.2f}% | 외국인 {cur_sn['frgn_net']:+,}주 · 기관 {cur_sn['orgn_net']:+,}주",
         f"4. 분봉 흐름: {cur_sn['tf3_summary']} ({cur_sn['tf3_bars']}봉)",
         f"5. 실제 결과({len(after_cur)}영업일 추적): 고가 {tr_h:,}원({h_pct:+.2f}%) · 저가 {tr_l:,}원({l_pct:+.2f}%) · 최근종가 {latest_close:,}원({c_pct:+.2f}%)",
-        f"6. 최종 판정: {verdict_txt}",
+        f"6. 최종 판정(종가 방어선 기준): {verdict_txt}",
         "==================================================================================",
         "[AI 요청사항] 위 삼성전자 장기 스윙·분할 매수/매도 복기 데이터를 바탕으로, 분할 간격·매수/매도 점수 기준선·수급/분봉 필터 중 무엇을 어떻게 수정할지 제안해 주세요."
     ])
@@ -915,13 +917,13 @@ def update_swing_history_and_review(swing_data, daily_bars):
             "loss": loss_cnt,
             "winRate": win_rate,
         },
-        "briefing": f"삼성전자(005930) 장기 스윙 복기 {total_cnt}건 (적중 {win_cnt} · 실패 {loss_cnt} · 적중률 {win_rate}%)",
+        "briefing": f"삼성전자(005930) 장기 스윙 복기 {total_cnt}건 (적중 {win_cnt} · 종가이탈 실패 {loss_cnt} · 적중률 {win_rate}%)",
         "ai_share_prompt": ai_prompt,
     })
 
 
 def main():
-    log("=== 삼성전자(005930) KRX 기준가 우선 · 1년치 누적 · 뉴스 영구저장 수집 시작 (v29.4) ===")
+    log("=== 삼성전자(005930) KRX 기준가 우선 · 1년치 누적 · 종가 방어선 복기 수집 시작 (v29.5) ===")
     daily_bars = fetch_samsung_daily_1y()
     if not daily_bars:
         log("[ERROR] 일봉 데이터가 비어 있어 중단합니다.")
@@ -938,7 +940,7 @@ def main():
     fetch_indices_and_history()
     fetch_dart_and_news()
     update_swing_history_and_review(swing_data, daily_bars)
-    log("=== 삼성전자(005930) 전용 데이터 생성 완료 (v29.4 뉴스 영구누적 + 핵심필터 완료) ===")
+    log("=== 삼성전자(005930) 전용 데이터 생성 완료 (v29.5 종가 방어선 판정 적용) ===")
 
 
 if __name__ == "__main__":
