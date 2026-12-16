@@ -2,17 +2,17 @@
   "code": "005930",
   "name": "삼성전자",
   "trade_date": "2026-12-16",
-  "updated_at": "2026-12-16 20:15:20",
+  "updated_at": "2026-12-16 20:35:10",
   "price": 174800,
   "change_pct": 1.81,
   "nxt_price": 174700,
   "nxt_change_pct": 1.75,
   "market_status": "CLOSE",
-  "buy_score": 79,
+  "buy_score": 91,
   "sell_score": 50,
   "action_code": "BUY_ZONE",
   "action_badge": "🔵 낮을 때 일부 분할매수 구간",
-  "action_desc": "6개월 위치 4% · 20일선 이격 -4.8% 눌림 영역입니다. 외국인 수급(-4,501,618주)을 확인하며 1차(170,400원)·2차(164,900원)에 시드 25%씩 나눠 진입하세요.",
+  "action_desc": "6개월 위치 4% · 20일선 이격 -4.8% 눌림 영역입니다. 외국인 수급(-1,239,455주)을 확인하며 1차(170,400원)·2차(164,900원)에 시드 25%씩 나눠 진입하세요.",
   "defense_price": 161700,
   "moving_averages": {
     "ma20": 183570.0,
@@ -36,8 +36,8 @@
     "avg_range_20d": 5.08
   },
   "supply": {
-    "frgn_net": -4501618,
-    "orgn_net": 914730,
+    "frgn_net": -1239455,
+    "orgn_net": 726749,
     "prog_net": 0,
     "bid_tot": 0,
     "ask_tot": 0
