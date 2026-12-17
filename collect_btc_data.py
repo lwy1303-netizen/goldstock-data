@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-비트코인(BTC/USDT) 선물 롱·숏 레버리지(몇 시간~1일 스윙) 방향 예측 및 실패 복기 수집기 (v2.2 · OKX 전용 + Gate AI Insight 진단)
+비트코인(BTC/USDT) 선물 롱·숏 레버리지 수집기 (v2.3 · OKX 전용 + 15m~1h 초동 돌파 감지 + AI Insight)
+- 이미 급등/급락이 끝난 추격 구간(과열)을 걸러내고,
+  직전 고/저점 압축 돌파 + 거래량 가속(1.4x+) + 단기 모멘텀(±0.3%~±0.8%) 초동 구간을 우선 포착
+- 단기 돌파 전용 고정 % 목표(TP1 +1.0% / TP2 +2.0% / SL -0.8%) 병행 산출
 """
 
 import json
@@ -211,13 +214,99 @@ def calc_oi_change_pct(curr_oi_btc):
     return round(((curr_oi_btc - prev_oi) / prev_oi) * 100.0, 2)
 
 
-def build_insight(snap, macro, price, ma5_1h, ma10_1h, ma200_1h, ma5_4h, ma10_4h, ma20_4h):
+def detect_early_breakout(bars_15m, price):
+    """
+    15분봉 기반 '초동 돌파(시동 구간)' 감지기
+    - 직전 1봉(15m) & 4봉(1h) 변화율 계산
+    - 직전 10봉 평균 거래량 대비 현재 거래량 배수
+    - 직전 6봉(1.5시간) 박스권 고/저점 돌파 여부
+    - 이미 1시간 내 ±1.5% 이상 폭등/폭락한 끝자락은 '추격 경계(과열)'로 분류
+    """
+    if len(bars_15m) < 12:
+        return {
+            "state": "WAIT",
+            "delta_15m_pct": 0.0,
+            "delta_1h_pct": 0.0,
+            "vol_ratio": 1.0,
+            "long_bonus": 0,
+            "short_bonus": 0,
+            "note": "15m 봉 데이터 부족",
+            "overheated": False,
+        }
+
+    prev_close_15m = bars_15m[-2]["close"]
+    prev_close_1h = bars_15m[-5]["close"]
+    delta_15m = ((price - prev_close_15m) / prev_close_15m * 100.0) if prev_close_15m > 0 else 0.0
+    delta_1h = ((price - prev_close_1h) / prev_close_1h * 100.0) if prev_close_1h > 0 else 0.0
+
+    # 직전 10봉 평균 거래량 vs 최근(진행/직전) 봉 거래량
+    vols = [b["volume"] for b in bars_15m[-12:-2]]
+    avg_vol = sum(vols) / len(vols) if vols else 1.0
+    curr_vol = max(bars_15m[-1]["volume"], bars_15m[-2]["volume"])
+    vol_ratio = (curr_vol / avg_vol) if avg_vol > 0 else 1.0
+
+    # 직전 6봉(현재 봉 제외) 고/저점
+    box = bars_15m[-7:-1]
+    box_high = max(b["high"] for b in box)
+    box_low = min(b["low"] for b in box)
+
+    state = "WAIT"
+    long_bonus = 0
+    short_bonus = 0
+    overheated = False
+    note = f"15m {delta_15m:+.2f}% / 1h {delta_1h:+.2f}% · 거래량 {vol_ratio:.2f}배"
+
+    # 1) 과열(이미 다 오른/내린 뒤) 체크 -> 추격 금지
+    if delta_1h >= 1.5 or delta_15m >= 0.9:
+        overheated = True
+        state = "OVERHEAT_LONG"
+        long_bonus = -8
+        note = f"단기 급등 과열(15m {delta_15m:+.2f}%, 1h {delta_1h:+.2f}%) → 추격 롱 경계"
+    elif delta_1h <= -1.5 or delta_15m <= -0.9:
+        overheated = True
+        state = "OVERHEAT_SHORT"
+        short_bonus = -8
+        note = f"단기 급락 과열(15m {delta_15m:+.2f}%, 1h {delta_1h:+.2f}%) → 추격 숏 경계"
+    # 2) 상방 초동 돌파: 박스권 상단 돌파 + 0.25%~0.85% 가속 + 거래량 1.35배 이상
+    elif price >= box_high * 0.999 and 0.25 <= delta_15m <= 0.85 and vol_ratio >= 1.35:
+        state = "EARLY_LONG"
+        long_bonus = 14
+        note = f"⚡ 상방 초동 돌파 감지! (15m {delta_15m:+.2f}%, 거래량 {vol_ratio:.2f}배, 박스상단 돌파)"
+    # 3) 하방 초동 돌파: 박스권 하단 이탈 + -0.25%~-0.85% 가속 + 거래량 1.35배 이상
+    elif price <= box_low * 1.001 and -0.85 <= delta_15m <= -0.25 and vol_ratio >= 1.35:
+        state = "EARLY_SHORT"
+        short_bonus = 14
+        note = f"⚡ 하방 초동 돌파 감지! (15m {delta_15m:+.2f}%, 거래량 {vol_ratio:.2f}배, 박스하단 이탈)"
+
+    return {
+        "state": state,
+        "delta_15m_pct": round(delta_15m, 2),
+        "delta_1h_pct": round(delta_1h, 2),
+        "vol_ratio": round(vol_ratio, 2),
+        "box_high": round(box_high, 1),
+        "box_low": round(box_low, 1),
+        "long_bonus": long_bonus,
+        "short_bonus": short_bonus,
+        "note": note,
+        "overheated": overheated,
+    }
+
+
+def build_insight(snap, macro, breakout, price, ma5_1h, ma10_1h, ma200_1h, ma5_4h, ma10_4h, ma20_4h):
     signals = []
     warnings = []
     above_ma200 = price >= ma200_1h if ma200_1h > 0 else True
 
     h1_up = price > ma5_1h > ma10_1h
     h4_dn = ma5_4h < ma10_4h < ma20_4h
+
+    # 초동 돌파 결과 최상단 배치
+    if breakout["state"] in ("EARLY_LONG", "EARLY_SHORT"):
+        signals.append(breakout["note"])
+    elif breakout["overheated"]:
+        warnings.append(breakout["note"])
+    else:
+        signals.append(f"단기 모멘텀 대기: {breakout['note']}")
 
     if not above_ma200:
         warnings.append(f"1H 가격이 MA200(${ma200_1h:,.1f}) 하단에 있어 장기 저항 압력이 남아 있습니다.")
@@ -250,9 +339,15 @@ def build_insight(snap, macro, price, ma5_1h, ma10_1h, ma200_1h, ma5_4h, ma10_4h
     elif nq_chg <= -0.5:
         warnings.append(f"나스닥 약세({nq_chg:+.2f}%): 기술주 조정 압력이 부담 요인입니다.")
 
+    tag = (
+        "상방 초동 돌파" if breakout["state"] == "EARLY_LONG"
+        else "하방 초동 돌파" if breakout["state"] == "EARLY_SHORT"
+        else "단기 과열 주의" if breakout["overheated"]
+        else ("1H 반등 / 4H 저항" if (h1_up and h4_dn) else ("1H 단기 상승" if h1_up else "단기 조정/혼조"))
+    )
+
     headline = (
-        f"BTCUSDT ${price:,.1f} ({snap['change_pct_24h']:+.2f}%) · "
-        f"{'1H 반등 / 4H 저항' if (h1_up and h4_dn) else ('1H 단기 상승' if h1_up else '단기 조정/혼조')} · "
+        f"BTCUSDT ${price:,.1f} ({snap['change_pct_24h']:+.2f}%) · {tag} · "
         f"1H MA200 {'상단' if above_ma200 else '하단'}"
     )
     return {
@@ -303,14 +398,19 @@ def build_signal(snap, macro, bars_15m, bars_1h, bars_4h, bars_1d, sim_stat):
 
     atr_1h = calc_atr(bars_1h, 14)
     trend_1d = "UP" if price >= ma20_1d else "DOWN"
-    long_score = short_score = 50
-    reasons = [f"데이터 소스: {snap['source']}"]
+
+    # 초동 돌파 감지 실행
+    breakout = detect_early_breakout(bars_15m, price)
+
+    long_score = 50 + breakout["long_bonus"]
+    short_score = 50 + breakout["short_bonus"]
+    reasons = [f"데이터 소스: {snap['source']}", breakout["note"]]
 
     if price > ma20_1d > ma60_1d:
-        long_score += 10
+        long_score += 8
         reasons.append("1D 상승 추세(20>60이평)")
     elif price < ma20_1d < ma60_1d:
-        short_score += 10
+        short_score += 8
         reasons.append("1D 하락 추세(20<60이평)")
     else:
         reasons.append(f"1D 중립/혼조 (20이평 {ma20_1d:,.0f})")
@@ -323,10 +423,10 @@ def build_signal(snap, macro, bars_15m, bars_1h, bars_4h, bars_1d, sim_stat):
         reasons.append("1H 단기 역배열(5<10이평)")
 
     if ma5_4h > ma10_4h > ma20_4h:
-        long_score += 12
+        long_score += 10
         reasons.append("4H 상승 정배열(5>10>20이평)")
     elif ma5_4h < ma10_4h < ma20_4h:
-        short_score += 12
+        short_score += 10
         reasons.append("4H 하락 역배열(5<10<20이평)")
 
     fr = snap["funding_rate_pct"]
@@ -360,10 +460,10 @@ def build_signal(snap, macro, bars_15m, bars_1h, bars_4h, bars_1d, sim_stat):
 
     fg = snap["fear_greed_value"]
     if fg <= 25:
-        long_score += 6
+        long_score += 5
         reasons.append(f"극단적 공포({fg})")
     elif fg >= 75:
-        short_score += 6
+        short_score += 5
         reasons.append(f"극단적 탐욕({fg})")
 
     nq_chg, dxy_chg = macro["nasdaq"]["change_pct"], macro["dxy"]["change_pct"]
@@ -384,20 +484,28 @@ def build_signal(snap, macro, bars_15m, bars_1h, bars_4h, bars_1d, sim_stat):
     long_score = max(10, min(95, long_score))
     short_score = max(10, min(95, short_score))
 
-    risk_unit = max(atr_1h * 1.5, price * 0.012)
-    tp_unit = risk_unit * 1.8
-
-    if long_score >= 68 and long_score - short_score >= 12:
-        direction, badge = "LONG", "🟢 롱(상승) 좌표"
-        sl_price, tp1_price, tp2_price = round(price - risk_unit, 1), round(price + risk_unit * 1.2, 1), round(price + tp_unit, 1)
-    elif short_score >= 68 and short_score - long_score >= 12:
-        direction, badge = "SHORT", "🔴 숏(하락) 좌표"
-        sl_price, tp1_price, tp2_price = round(price + risk_unit, 1), round(price - risk_unit * 1.2, 1), round(price - tp_unit, 1)
+    # 단기 돌파 전용 고정 % 목표(TP1 +1.0% / TP2 +2.0% / SL -0.8%) 우선 적용
+    # (일반 스윙 관망 시에는 기존과 동일하게 표시)
+    if breakout["state"] == "EARLY_LONG" or (long_score >= 70 and long_score - short_score >= 12):
+        direction = "LONG"
+        badge = "⚡ 롱 초동 돌파" if breakout["state"] == "EARLY_LONG" else "🟢 롱(상승) 좌표"
+        tp1_price = round(price * 1.010, 1)
+        tp2_price = round(price * 1.020, 1)
+        sl_price = round(price * 0.992, 1)
+    elif breakout["state"] == "EARLY_SHORT" or (short_score >= 70 and short_score - long_score >= 12):
+        direction = "SHORT"
+        badge = "⚡ 숏 초동 돌파" if breakout["state"] == "EARLY_SHORT" else "🔴 숏(하락) 좌표"
+        tp1_price = round(price * 0.990, 1)
+        tp2_price = round(price * 0.980, 1)
+        sl_price = round(price * 1.008, 1)
     else:
-        direction, badge = "WAIT", "🟡 관망 (방향 혼조)"
-        sl_price, tp1_price, tp2_price = round(price - risk_unit, 1), round(price + risk_unit * 1.2, 1), round(price + tp_unit, 1)
+        direction = "WAIT"
+        badge = "🟡 관망 (초동 대기)" if not breakout["overheated"] else "🟠 관망 (단기 과열)"
+        tp1_price = round(price * 1.010, 1)
+        tp2_price = round(price * 1.020, 1)
+        sl_price = round(price * 0.992, 1)
 
-    insight = build_insight(snap, macro, price, ma5_1h, ma10_1h, ma200_1h, ma5_4h, ma10_4h, ma20_4h)
+    insight = build_insight(snap, macro, breakout, price, ma5_1h, ma10_1h, ma200_1h, ma5_4h, ma10_4h, ma20_4h)
     now = now_kst()
 
     return {
@@ -421,6 +529,7 @@ def build_signal(snap, macro, bars_15m, bars_1h, bars_4h, bars_1d, sim_stat):
         "tp2_price": tp2_price,
         "sl_price": sl_price,
         "atr_1h": round(atr_1h, 1),
+        "breakout": breakout,
         "reasons": reasons,
         "insight": insight,
         "derivatives": snap,
@@ -445,6 +554,10 @@ def save_feature_db(sig):
         "price": sig["price"],
         "change_pct_24h": sig["change_pct_24h"],
         "direction": sig["direction"],
+        "breakout_state": sig["breakout"]["state"],
+        "delta_15m_pct": sig["breakout"]["delta_15m_pct"],
+        "delta_1h_pct": sig["breakout"]["delta_1h_pct"],
+        "vol_ratio": sig["breakout"]["vol_ratio"],
         "long_score": sig["long_score"],
         "short_score": sig["short_score"],
         "trend_1d": sig["trend_1d"],
@@ -466,7 +579,7 @@ def save_feature_db(sig):
 
 
 def main():
-    log("=== BTCUSDT 선물 롱·숏 좌표 수집기 시작 (v2.2 · OKX 전용 + AI Insight) ===")
+    log("=== BTCUSDT 선물 롱·숏 좌표 수집기 시작 (v2.3 · OKX 전용 + 15m~1h 초동 돌파) ===")
     snap = fetch_derivatives_snapshot()
     if snap["price"] <= 0:
         log("[ERROR] BTC 현재가 조회 실패로 중단합니다.")
@@ -490,7 +603,11 @@ def main():
     sig = build_signal(snap, macro, bars_15m, bars_1h, bars_4h, bars_1d, sim_stat)
     save_json(os.path.join(DATA_DIR, "btc_signal.json"), sig)
     save_feature_db(sig)
-    log(f"=== 완료: {sig['badge']} | 현재가 {sig['price']:,.1f} | 1H MA200 {sig['insight']['ma200_1h']:,.1f} ===")
+    log(
+        f"=== 완료: {sig['badge']} | 현재가 {sig['price']:,.1f} | "
+        f"15m {sig['breakout']['delta_15m_pct']:+.2f}% / vol {sig['breakout']['vol_ratio']}x | "
+        f"1H MA200 {sig['insight']['ma200_1h']:,.1f} ==="
+    )
 
 
 if __name__ == "__main__":
