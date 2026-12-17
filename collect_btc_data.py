@@ -1,4 +1,4 @@
-btc_py_v2 = r'''#!/usr/bin/env python3
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
 비트코인(BTC/USDT) 선물 롱·숏 레버리지(몇 시간~1일 스윙) 방향 예측 및 실패 복기 수집기 (v1.1)
@@ -196,7 +196,6 @@ def fetch_derivatives_snapshot():
         try:
             oi_res = requests.get(f"{OKX_BASE}/api/v5/public/open-interest?instType=SWAP&instId={SYMBOL_OKX}", headers=HEADERS, timeout=10).json()
             od = (oi_res.get("data") or [{}])[0]
-            # OKX BTC-USDT-SWAP 1계약 = 0.01 BTC
             oi_btc = safe_float(od.get("oi")) * 0.01
             snap["open_interest_btc"] = round(oi_btc, 2)
             snap["open_interest_usd"] = round(oi_btc * snap["price"], 0)
@@ -471,11 +470,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-'''
-
-out_v2 = "collect_btc_data_v1_1.txt"
-with open(out_v2, "w", encoding="utf-8") as f:
-    f.write(btc_py_v2.lstrip() + "\n")
-
-compile(btc_py_v2.lstrip(), out_v2, "exec")
-print("COMPILED_OK:", out_v2)
