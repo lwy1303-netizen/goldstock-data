@@ -1,15 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-비트코인(BTC/USDT) 선물 롱·숏 레버리지(몇 시간~1일 스윙) 방향 예측 및 실패 복기 수집기 (v2.1 · OKX 전용)
-- GitHub Actions IP에서 차단되는 Binance(451) 호출 제거 → OKX 선물(BTC-USDT-SWAP) 공개 API 전용
-- 김치프리미엄 제외
-- 수집/저장:
-  1) 15m/1h/4h(각 120봉) + 일봉(1D) 200봉 큰 추세 필터 (MA20/60/120, 7일/30일 고저점)
-  2) 직전 스냅샷 대비 미결제약정(OI) 증감률(%)
-  3) 외부 지수: 나스닥(^IXIC), 달러 인덱스(DX-Y.NYB) 일간 등락률
-  4) 모든 실행 시점의 지표·판정 스냅샷 누적 DB 저장 (data/btc_feature_db.json)
-  5) 과거 누적 기록 중 유사 지표 구간 매칭 통계(승률)를 다음 판정 근거에 반영
+비트코인(BTC/USDT) 선물 롱·숏 레버리지(몇 시간~1일 스윙) 방향 예측 및 실패 복기 수집기 (v2.2 · OKX 전용 + Gate AI Insight 진단)
 """
 
 import json
@@ -66,7 +58,6 @@ def _okx_bar(interval):
 
 
 def fetch_klines(interval="1h", limit=120):
-    """OKX 선물(BTC-USDT-SWAP) 캔들 조회"""
     bar = _okx_bar(interval)
     url = f"{OKX_BASE}/api/v5/market/candles?instId={SYMBOL_OKX}&bar={bar}&limit={min(limit, 300)}"
     r = requests.get(url, headers=HEADERS, timeout=10)
@@ -89,7 +80,6 @@ def fetch_klines(interval="1h", limit=120):
 
 
 def fetch_yahoo_change(symbol):
-    """Yahoo Finance 공개 차트 API로 외부 지수 최근가 및 일간 등락률 조회"""
     try:
         url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range=5d&interval=1d"
         r = requests.get(url, headers=HEADERS, timeout=8)
@@ -108,27 +98,24 @@ def fetch_yahoo_change(symbol):
 
 
 def fetch_macro_indices():
-    """나스닥(^IXIC) 및 달러 인덱스(DX-Y.NYB) 조회 (김치프리미엄 제외)"""
-    nasdaq = fetch_yahoo_change("^IXIC")
-    dxy = fetch_yahoo_change("DX-Y.NYB")
-    return {"nasdaq": nasdaq, "dxy": dxy}
+    return {
+        "nasdaq": fetch_yahoo_change("^IXIC"),
+        "dxy": fetch_yahoo_change("DX-Y.NYB"),
+    }
 
 
 def fetch_derivatives_snapshot():
-    """OKX SWAP 공개 API 기반 시세·펀딩비·OI·롱숏비율·공포탐욕 스냅샷"""
     snap = {
         "source": "okx",
         "price": 0.0,
         "change_pct_24h": 0.0,
         "high_24h": 0.0,
         "low_24h": 0.0,
-        "mark_price": 0.0,
-        "index_price": 0.0,
-        "basis_pct": 0.0,
         "funding_rate_pct": 0.0,
         "open_interest_btc": 0.0,
         "open_interest_usd": 0.0,
         "oi_change_pct": 0.0,
+        "long_short_ratio": 1.0,
         "taker_buy_sell_ratio": 1.0,
         "fear_greed_value": 50,
         "fear_greed_label": "Neutral",
@@ -166,10 +153,21 @@ def fetch_derivatives_snapshot():
     try:
         ls_res = requests.get(f"{OKX_BASE}/api/v5/rubik/stat/contracts/long-short-account-ratio?ccy=BTC&period=1H", headers=HEADERS, timeout=10).json()
         ld = (ls_res.get("data") or [])
-        if ld:
-            snap["taker_buy_sell_ratio"] = round(safe_float(ld[0][1] if isinstance(ld[0], list) and len(ld[0]) > 1 else 1.0, 1.0), 3)
+        if ld and isinstance(ld[0], list) and len(ld[0]) > 1:
+            snap["long_short_ratio"] = round(safe_float(ld[0][1], 1.0), 3)
     except Exception as e:
         log(f"[WARN] OKX long-short ratio 실패: {e}")
+
+    try:
+        tk_res = requests.get(f"{OKX_BASE}/api/v5/rubik/stat/taker-volume?ccy=BTC&instType=CONTRACTS&period=1H", headers=HEADERS, timeout=10).json()
+        td = (tk_res.get("data") or [])
+        if td and isinstance(td[0], list) and len(td[0]) > 2:
+            sell_v = safe_float(td[0][1])
+            buy_v = safe_float(td[0][2])
+            if sell_v > 0:
+                snap["taker_buy_sell_ratio"] = round(buy_v / sell_v, 3)
+    except Exception as e:
+        log(f"[WARN] OKX taker-volume 실패: {e}")
 
     try:
         fng = requests.get("https://api.alternative.me/fng/?limit=1", timeout=8).json()
@@ -195,16 +193,13 @@ def calc_atr(bars, period=14):
         return 0.0
     trs = []
     for i in range(1, len(bars)):
-        hi = bars[i]["high"]
-        lo = bars[i]["low"]
-        pc = bars[i - 1]["close"]
+        hi, lo, pc = bars[i]["high"], bars[i]["low"], bars[i - 1]["close"]
         trs.append(max(hi - lo, abs(hi - pc), abs(lo - pc)))
     sub = trs[-period:] if len(trs) >= period else trs
     return sum(sub) / len(sub) if sub else 0.0
 
 
 def calc_oi_change_pct(curr_oi_btc):
-    """직전 DB 스냅샷 대비 미결제약정(OI) 증감률(%) 계산"""
     db_path = os.path.join(DATA_DIR, "btc_feature_db.json")
     db = load_json(db_path, {"items": []})
     items = db.get("items", [])
@@ -216,16 +211,68 @@ def calc_oi_change_pct(curr_oi_btc):
     return round(((curr_oi_btc - prev_oi) / prev_oi) * 100.0, 2)
 
 
+def build_insight(snap, macro, price, ma5_1h, ma10_1h, ma200_1h, ma5_4h, ma10_4h, ma20_4h):
+    signals = []
+    warnings = []
+    above_ma200 = price >= ma200_1h if ma200_1h > 0 else True
+
+    h1_up = price > ma5_1h > ma10_1h
+    h4_dn = ma5_4h < ma10_4h < ma20_4h
+
+    if not above_ma200:
+        warnings.append(f"1H 가격이 MA200(${ma200_1h:,.1f}) 하단에 있어 장기 저항 압력이 남아 있습니다.")
+    if h1_up and h4_dn:
+        warnings.append("1H 단기 반등과 4H 역배열이 혼재되어 추세 전환 확정은 아직 이릅니다.")
+
+    fr = snap["funding_rate_pct"]
+    if fr <= 0.005:
+        signals.append(f"낮은 펀딩비({fr:+.4f}%): 롱 과열이 낮아 레버리지 연쇄 청산 위험은 제한적입니다.")
+    elif fr >= 0.03:
+        warnings.append(f"높은 펀딩비({fr:+.4f}%): 롱 과열 구간으로 롱 스퀴즈 주의가 필요합니다.")
+    else:
+        signals.append(f"보통 펀딩비({fr:+.4f}%): 레버리지 쏠림이 크지 않은 균형 상태입니다.")
+
+    tk = snap["taker_buy_sell_ratio"]
+    if tk >= 1.05:
+        signals.append(f"테이커 매수 우위({tk}): 단기 시장가 매수세가 유입되고 있습니다.")
+    elif tk <= 0.95:
+        warnings.append(f"테이커 매도 우위({tk}): 단기 시장가 매도 압력이 우세합니다.")
+
+    fg = snap["fear_greed_value"]
+    if fg <= 20:
+        signals.append(f"공포·탐욕 지수 {fg} ({snap['fear_greed_label']}): 극단적 공포 구간으로 저점 소화 가능성이 있습니다.")
+    elif fg >= 75:
+        warnings.append(f"공포·탐욕 지수 {fg} ({snap['fear_greed_label']}): 탐욕 과열 구간으로 추격 매수 주의가 필요합니다.")
+
+    nq_chg = macro["nasdaq"]["change_pct"]
+    if nq_chg >= 0.5:
+        signals.append(f"나스닥 강세({nq_chg:+.2f}%): 기술주 위험자산 선호 심리가 우호적입니다.")
+    elif nq_chg <= -0.5:
+        warnings.append(f"나스닥 약세({nq_chg:+.2f}%): 기술주 조정 압력이 부담 요인입니다.")
+
+    headline = (
+        f"BTCUSDT ${price:,.1f} ({snap['change_pct_24h']:+.2f}%) · "
+        f"{'1H 반등 / 4H 저항' if (h1_up and h4_dn) else ('1H 단기 상승' if h1_up else '단기 조정/혼조')} · "
+        f"1H MA200 {'상단' if above_ma200 else '하단'}"
+    )
+    return {
+        "headline": headline,
+        "signals": signals,
+        "warnings": warnings,
+        "ma200_1h": round(ma200_1h, 1),
+        "above_ma200_1h": above_ma200,
+    }
+
+
 def find_similar_history(curr_fr, curr_fg, curr_trend_1d, win_items, loss_items):
-    """과거 적중/실패 로그에서 현재와 유사한 지표 상태의 승률 산출"""
-    matched_win = 0
-    matched_loss = 0
+    matched_win = matched_loss = 0
 
     def is_similar(rec):
-        fr_ok = abs(safe_float(rec.get("funding_rate_pct")) - curr_fr) <= 0.025
-        fg_ok = abs(safe_float(rec.get("fear_greed"), 50) - curr_fg) <= 20
-        t1d_ok = (rec.get("trend_1d", curr_trend_1d) == curr_trend_1d)
-        return fr_ok and fg_ok and t1d_ok
+        return (
+            abs(safe_float(rec.get("funding_rate_pct")) - curr_fr) <= 0.025
+            and abs(safe_float(rec.get("fear_greed"), 50) - curr_fg) <= 20
+            and rec.get("trend_1d", curr_trend_1d) == curr_trend_1d
+        )
 
     for r in win_items:
         if is_similar(r):
@@ -240,13 +287,12 @@ def find_similar_history(curr_fr, curr_fg, curr_trend_1d, win_items, loss_items)
 
 
 def build_signal(snap, macro, bars_15m, bars_1h, bars_4h, bars_1d, sim_stat):
-    """15m/1h/4h/1d 추세 + 파생/OI 변화 + 외부 지수(나스닥·DXY) + 과거 유사 로그 기반 좌표 산출"""
     price = snap["price"]
     c1h = [b["close"] for b in bars_1h]
     c4h = [b["close"] for b in bars_4h]
     c1d = [b["close"] for b in bars_1d]
 
-    ma5_1h, ma10_1h, ma20_1h = calc_sma(c1h, 5), calc_sma(c1h, 10), calc_sma(c1h, 20)
+    ma5_1h, ma10_1h, ma20_1h, ma200_1h = calc_sma(c1h, 5), calc_sma(c1h, 10), calc_sma(c1h, 20), calc_sma(c1h, 200)
     ma5_4h, ma10_4h, ma20_4h = calc_sma(c4h, 5), calc_sma(c4h, 10), calc_sma(c4h, 20)
     ma20_1d, ma60_1d, ma120_1d = calc_sma(c1d, 20), calc_sma(c1d, 60), calc_sma(c1d, 120)
 
@@ -256,10 +302,8 @@ def build_signal(snap, macro, bars_15m, bars_1h, bars_4h, bars_1d, sim_stat):
     low_30d = min([b["low"] for b in bars_1d[-30:]]) if bars_1d else snap["low_24h"]
 
     atr_1h = calc_atr(bars_1h, 14)
-
     trend_1d = "UP" if price >= ma20_1d else "DOWN"
-    long_score = 50
-    short_score = 50
+    long_score = short_score = 50
     reasons = [f"데이터 소스: {snap['source']}"]
 
     if price > ma20_1d > ma60_1d:
@@ -309,10 +353,10 @@ def build_signal(snap, macro, bars_15m, bars_1h, bars_4h, bars_1d, sim_stat):
     t_ratio = snap["taker_buy_sell_ratio"]
     if t_ratio >= 1.08:
         long_score += 6
-        reasons.append(f"매수/체결 우위({t_ratio})")
+        reasons.append(f"테이커 매수 우위({t_ratio})")
     elif t_ratio <= 0.92:
         short_score += 6
-        reasons.append(f"매도/체결 우위({t_ratio})")
+        reasons.append(f"테이커 매도 우위({t_ratio})")
 
     fg = snap["fear_greed_value"]
     if fg <= 25:
@@ -322,8 +366,7 @@ def build_signal(snap, macro, bars_15m, bars_1h, bars_4h, bars_1d, sim_stat):
         short_score += 6
         reasons.append(f"극단적 탐욕({fg})")
 
-    nq_chg = macro["nasdaq"]["change_pct"]
-    dxy_chg = macro["dxy"]["change_pct"]
+    nq_chg, dxy_chg = macro["nasdaq"]["change_pct"], macro["dxy"]["change_pct"]
     if nq_chg >= 0.5:
         long_score += 5
         reasons.append(f"나스닥 상승({nq_chg:+.2f}%) 동조")
@@ -338,12 +381,6 @@ def build_signal(snap, macro, bars_15m, bars_1h, bars_4h, bars_1d, sim_stat):
         short_score += 4
         reasons.append(f"달러 강세(DXY {dxy_chg:+.2f}%) 부담")
 
-    if sim_stat["matched_total"] >= 5:
-        if sim_stat["win_rate"] >= 60:
-            reasons.append(f"과거 유사 구간 승률 {sim_stat['win_rate']}% ({sim_stat['matched_win']}/{sim_stat['matched_total']})")
-        else:
-            reasons.append(f"과거 유사 구간 주의 승률 {sim_stat['win_rate']}% ({sim_stat['matched_win']}/{sim_stat['matched_total']})")
-
     long_score = max(10, min(95, long_score))
     short_score = max(10, min(95, short_score))
 
@@ -351,25 +388,18 @@ def build_signal(snap, macro, bars_15m, bars_1h, bars_4h, bars_1d, sim_stat):
     tp_unit = risk_unit * 1.8
 
     if long_score >= 68 and long_score - short_score >= 12:
-        direction = "LONG"
-        badge = "🟢 롱(상승) 좌표"
-        sl_price = round(price - risk_unit, 1)
-        tp1_price = round(price + risk_unit * 1.2, 1)
-        tp2_price = round(price + tp_unit, 1)
+        direction, badge = "LONG", "🟢 롱(상승) 좌표"
+        sl_price, tp1_price, tp2_price = round(price - risk_unit, 1), round(price + risk_unit * 1.2, 1), round(price + tp_unit, 1)
     elif short_score >= 68 and short_score - long_score >= 12:
-        direction = "SHORT"
-        badge = "🔴 숏(하락) 좌표"
-        sl_price = round(price + risk_unit, 1)
-        tp1_price = round(price - risk_unit * 1.2, 1)
-        tp2_price = round(price - tp_unit, 1)
+        direction, badge = "SHORT", "🔴 숏(하락) 좌표"
+        sl_price, tp1_price, tp2_price = round(price + risk_unit, 1), round(price - risk_unit * 1.2, 1), round(price - tp_unit, 1)
     else:
-        direction = "WAIT"
-        badge = "🟡 관망 (방향 혼조)"
-        sl_price = round(price - risk_unit, 1)
-        tp1_price = round(price + risk_unit * 1.2, 1)
-        tp2_price = round(price + tp_unit, 1)
+        direction, badge = "WAIT", "🟡 관망 (방향 혼조)"
+        sl_price, tp1_price, tp2_price = round(price - risk_unit, 1), round(price + risk_unit * 1.2, 1), round(price + tp_unit, 1)
 
+    insight = build_insight(snap, macro, price, ma5_1h, ma10_1h, ma200_1h, ma5_4h, ma10_4h, ma20_4h)
     now = now_kst()
+
     return {
         "symbol": SYMBOL_DISPLAY,
         "updated_at": now.strftime("%Y-%m-%d %H:%M:%S"),
@@ -392,11 +422,12 @@ def build_signal(snap, macro, bars_15m, bars_1h, bars_4h, bars_1d, sim_stat):
         "sl_price": sl_price,
         "atr_1h": round(atr_1h, 1),
         "reasons": reasons,
+        "insight": insight,
         "derivatives": snap,
         "macro": macro,
         "similar_history": sim_stat,
         "moving_averages": {
-            "1h": {"ma5": round(ma5_1h, 1), "ma10": round(ma10_1h, 1), "ma20": round(ma20_1h, 1)},
+            "1h": {"ma5": round(ma5_1h, 1), "ma10": round(ma10_1h, 1), "ma20": round(ma20_1h, 1), "ma200": round(ma200_1h, 1)},
             "4h": {"ma5": round(ma5_4h, 1), "ma10": round(ma10_4h, 1), "ma20": round(ma20_4h, 1)},
             "1d": {"ma20": round(ma20_1d, 1), "ma60": round(ma60_1d, 1), "ma120": round(ma120_1d, 1)},
         },
@@ -405,12 +436,10 @@ def build_signal(snap, macro, bars_15m, bars_1h, bars_4h, bars_1d, sim_stat):
 
 
 def save_feature_db(sig):
-    """모든 실행 시점의 전체 지표 스냅샷을 누적 저장 (향후 예측 참고용)"""
     db_path = os.path.join(DATA_DIR, "btc_feature_db.json")
     db = load_json(db_path, {"items": []})
     items = db.get("items", [])
-
-    rec = {
+    items.append({
         "updated_at": sig["updated_at"],
         "ts": sig["ts"],
         "price": sig["price"],
@@ -423,6 +452,7 @@ def save_feature_db(sig):
         "open_interest_btc": sig["derivatives"]["open_interest_btc"],
         "oi_change_pct": sig["derivatives"]["oi_change_pct"],
         "taker_buy_sell_ratio": sig["derivatives"]["taker_buy_sell_ratio"],
+        "long_short_ratio": sig["derivatives"]["long_short_ratio"],
         "fear_greed_value": sig["derivatives"]["fear_greed_value"],
         "nasdaq_chg_pct": sig["macro"]["nasdaq"]["change_pct"],
         "dxy_chg_pct": sig["macro"]["dxy"]["change_pct"],
@@ -430,123 +460,13 @@ def save_feature_db(sig):
         "tp1_price": sig["tp1_price"],
         "sl_price": sig["sl_price"],
         "source": sig["derivatives"]["source"],
-    }
-    items.append(rec)
+    })
     items = items[-2000:]
     save_json(db_path, {"updated_at": sig["updated_at"], "count": len(items), "items": items})
 
 
-def _fmt_log_line(idx, r):
-    return (
-        f"  [{idx}] {r['created_at']} | {r['direction']} 진입가 {r['entry_price']:,.1f} | "
-        f"점수 L{r['long_score']}/S{r['short_score']} | TP1 {r['tp1_price']:,.1f} / SL {r['sl_price']:,.1f} | "
-        f"결과: {r['reason']} (펀딩 {r['funding_rate_pct']:+.4f}% · OI변화 {r.get('oi_change_pct', 0):+.2f}% · 비율 {r['taker_ratio']})"
-    )
-
-
-def update_history_and_review(sig, bars_15m):
-    hist_path = os.path.join(DATA_DIR, "btc_signal_history.json")
-    win_path = os.path.join(DATA_DIR, "btc_win_review_log.json")
-    loss_path = os.path.join(DATA_DIR, "btc_loss_review_log.json")
-
-    hist = load_json(hist_path, {"items": []})
-    items = hist.get("items", [])
-
-    slot_key = now_kst().strftime("%Y-%m-%d %H")
-    if sig["direction"] in ("LONG", "SHORT"):
-        exists = any(x.get("slot_key") == slot_key for x in items)
-        if not exists:
-            items.append({
-                "slot_key": slot_key,
-                "created_at": sig["updated_at"],
-                "ts": sig["ts"],
-                "direction": sig["direction"],
-                "entry_price": sig["price"],
-                "long_score": sig["long_score"],
-                "short_score": sig["short_score"],
-                "tp1_price": sig["tp1_price"],
-                "sl_price": sig["sl_price"],
-                "trend_1d": sig["trend_1d"],
-                "funding_rate_pct": sig["derivatives"]["funding_rate_pct"],
-                "oi_change_pct": sig["derivatives"]["oi_change_pct"],
-                "taker_ratio": sig["derivatives"]["taker_buy_sell_ratio"],
-                "fear_greed": sig["derivatives"]["fear_greed_value"],
-                "nasdaq_chg_pct": sig["macro"]["nasdaq"]["change_pct"],
-                "dxy_chg_pct": sig["macro"]["dxy"]["change_pct"],
-                "reasons": sig["reasons"],
-            })
-
-    items = items[-500:]
-    save_json(hist_path, {"updated_at": sig["updated_at"], "count": len(items), "items": items})
-
-    win_map = {x["slot_key"]: x for x in load_json(win_path, {"items": []}).get("items", []) if x.get("slot_key")}
-    loss_map = {x["slot_key"]: x for x in load_json(loss_path, {"items": []}).get("items", []) if x.get("slot_key")}
-
-    for sn in items:
-        sk = sn["slot_key"]
-        if sk in win_map or sk in loss_map:
-            continue
-        after = [b for b in bars_15m if b["ts"] >= sn["ts"]]
-        if not after:
-            continue
-        for b in after:
-            if sn["direction"] == "LONG":
-                if b["low"] <= sn["sl_price"]:
-                    loss_map[sk] = {**sn, "outcome": "LOSS", "resolved_at": b["time"], "reason": f"SL({sn['sl_price']:,.1f}) 터치 실패"}
-                    break
-                if b["high"] >= sn["tp1_price"]:
-                    win_map[sk] = {**sn, "outcome": "WIN", "resolved_at": b["time"], "reason": f"TP1({sn['tp1_price']:,.1f}) 도달 적중"}
-                    break
-            elif sn["direction"] == "SHORT":
-                if b["high"] >= sn["sl_price"]:
-                    loss_map[sk] = {**sn, "outcome": "LOSS", "resolved_at": b["time"], "reason": f"SL({sn['sl_price']:,.1f}) 터치 실패"}
-                    break
-                if b["low"] <= sn["tp1_price"]:
-                    win_map[sk] = {**sn, "outcome": "WIN", "resolved_at": b["time"], "reason": f"TP1({sn['tp1_price']:,.1f}) 도달 적중"}
-                    break
-
-    win_items = sorted(win_map.values(), key=lambda x: x.get("ts", 0), reverse=True)[:500]
-    loss_items = sorted(loss_map.values(), key=lambda x: x.get("ts", 0), reverse=True)[:500]
-
-    save_json(win_path, {"updated_at": sig["updated_at"], "count": len(win_items), "items": win_items})
-    save_json(loss_path, {"updated_at": sig["updated_at"], "count": len(loss_items), "items": loss_items})
-
-    w_cnt = len(win_items)
-    l_cnt = len(loss_items)
-    resolved = w_cnt + l_cnt
-    win_rate = round((w_cnt / resolved) * 100.0, 1) if resolved > 0 else 0.0
-
-    win_lines = [_fmt_log_line(i + 1, r) for i, r in enumerate(win_items[:30])] or ["  - 누적된 적중 로그가 없습니다."]
-    loss_lines = [_fmt_log_line(i + 1, r) for i, r in enumerate(loss_items[:30])] or ["  - 누적된 실패 로그가 없습니다."]
-
-    ai_prompt = "\n".join([
-        f"================ [비트코인(BTCUSDT) 롱·숏 일괄 복기 리포트 · {sig['updated_at']}] ================",
-        f"0. 누적 요약: 예측 {len(items)}건 | 확정 {resolved}건 (적중 {w_cnt} · 실패 {l_cnt}) | 승률 {win_rate}%",
-        f"1. 현재 좌표: {sig['badge']} (현재가 {sig['price']:,.1f} | 롱점수 {sig['long_score']} / 숏점수 {sig['short_score']})",
-        f"2. 목표/무효화: TP1 {sig['tp1_price']:,.1f} / TP2 {sig['tp2_price']:,.1f} / SL {sig['sl_price']:,.1f} (1H ATR {sig['atr_1h']:,.1f})",
-        f"3. 주요 가격대: 7D({sig['low_7d']:,.0f}~{sig['high_7d']:,.0f}) | 30D({sig['low_30d']:,.0f}~{sig['high_30d']:,.0f}) | 1D추세 {sig['trend_1d']}",
-        f"4. 파생·지수: 펀딩비 {sig['derivatives']['funding_rate_pct']:+.4f}% | OI {sig['derivatives']['open_interest_btc']:,.1f} BTC ({sig['derivatives']['oi_change_pct']:+.2f}%) | 비율 {sig['derivatives']['taker_buy_sell_ratio']} | 공포탐욕 {sig['derivatives']['fear_greed_value']} | 나스닥 {sig['macro']['nasdaq']['change_pct']:+.2f}% | DXY {sig['macro']['dxy']['change_pct']:+.2f}%",
-        f"5. 판정 근거: {', '.join(sig['reasons'])}",
-        "----------------------------------------------------------------------------------",
-        f"[적중 전체 로그 (최근 30건 / 총 {w_cnt}건)]",
-        *win_lines,
-        "----------------------------------------------------------------------------------",
-        f"[실패 전체 로그 (최근 30건 / 총 {l_cnt}건)]",
-        *loss_lines,
-        "==================================================================================",
-        "[AI 요청사항] 누적된 지표/적중/실패 로그를 바탕으로 롱/숏 좌표 기준선과 필터 배수를 보정해 주세요."
-    ])
-
-    save_json(os.path.join(DATA_DIR, "btc_review.json"), {
-        "updated_at": sig["updated_at"],
-        "summary": {"total": len(items), "win": w_cnt, "loss": l_cnt, "winRate": win_rate},
-        "ai_share_prompt": ai_prompt,
-    })
-    log(f"[BTC-REVIEW] 적중 {w_cnt}건 / 실패 {l_cnt}건 / 승률 {win_rate}%")
-
-
 def main():
-    log("=== BTCUSDT 선물 롱·숏 좌표 수집기 시작 (v2.1 · OKX 전용 · DB 누적) ===")
+    log("=== BTCUSDT 선물 롱·숏 좌표 수집기 시작 (v2.2 · OKX 전용 + AI Insight) ===")
     snap = fetch_derivatives_snapshot()
     if snap["price"] <= 0:
         log("[ERROR] BTC 현재가 조회 실패로 중단합니다.")
@@ -556,13 +476,12 @@ def main():
     macro = fetch_macro_indices()
 
     bars_15m = fetch_klines("15m", 120)
-    bars_1h = fetch_klines("1h", 120)
+    bars_1h = fetch_klines("1h", 220)
     bars_4h = fetch_klines("4h", 120)
     bars_1d = fetch_klines("1d", 200)
 
     c1d = [b["close"] for b in bars_1d]
-    ma20_1d = calc_sma(c1d, 20)
-    trend_1d = "UP" if snap["price"] >= ma20_1d else "DOWN"
+    trend_1d = "UP" if snap["price"] >= calc_sma(c1d, 20) else "DOWN"
 
     win_items = load_json(os.path.join(DATA_DIR, "btc_win_review_log.json"), {"items": []}).get("items", [])
     loss_items = load_json(os.path.join(DATA_DIR, "btc_loss_review_log.json"), {"items": []}).get("items", [])
@@ -571,11 +490,7 @@ def main():
     sig = build_signal(snap, macro, bars_15m, bars_1h, bars_4h, bars_1d, sim_stat)
     save_json(os.path.join(DATA_DIR, "btc_signal.json"), sig)
     save_feature_db(sig)
-    update_history_and_review(sig, bars_15m)
-    log(
-        f"=== 완료: {sig['badge']} | 현재가 {sig['price']:,.1f} | 1D:{trend_1d} | "
-        f"OI변화 {snap['oi_change_pct']:+.2f}% | 나스닥 {macro['nasdaq']['change_pct']:+.2f}% | DXY {macro['dxy']['change_pct']:+.2f}% ({snap['source']}) ==="
-    )
+    log(f"=== 완료: {sig['badge']} | 현재가 {sig['price']:,.1f} | 1H MA200 {sig['insight']['ma200_1h']:,.1f} ===")
 
 
 if __name__ == "__main__":
