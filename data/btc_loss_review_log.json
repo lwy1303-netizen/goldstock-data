@@ -1,5 +1,35 @@
 {
-  "updated_at": "2026-12-18 00:04:43",
-  "count": 0,
-  "items": []
+  "updated_at": "2026-12-18 00:29:38",
+  "count": 1,
+  "items": [
+    {
+      "slot_key": "2026-12-18 00",
+      "created_at": "2026-12-18 00:04:43",
+      "ts": 1797519883179,
+      "direction": "LONG",
+      "entry_price": 45988.1,
+      "long_score": 77,
+      "short_score": 60,
+      "tp1_price": 46774.1,
+      "sl_price": 45333.1,
+      "trend_1d": "DOWN",
+      "funding_rate_pct": 0.0067,
+      "oi_change_pct": -0.02,
+      "taker_ratio": 2.29,
+      "fear_greed": 8,
+      "nasdaq_chg_pct": 2.83,
+      "dxy_chg_pct": -0.23,
+      "reasons": [
+        "데이터 소스: okx",
+        "1D 하락 추세(20<60이평)",
+        "1H 단기 정배열(5>10이평)",
+        "매수/체결 우위(2.29)",
+        "극단적 공포(8)",
+        "나스닥 상승(+2.83%) 동조"
+      ],
+      "outcome": "LOSS",
+      "resolved_at": "2026-12-18 00:15",
+      "reason": "SL(45,333.1) 터치 실패"
+    }
+  ]
 }
