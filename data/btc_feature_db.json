@@ -1,0 +1,27 @@
+{
+  "updated_at": "2026-12-17 23:45:50",
+  "count": 1,
+  "items": [
+    {
+      "updated_at": "2026-12-17 23:45:50",
+      "ts": 1797518750059,
+      "price": 45291.6,
+      "change_pct_24h": 4.09,
+      "direction": "WAIT",
+      "long_score": 71,
+      "short_score": 60,
+      "trend_1d": "DOWN",
+      "funding_rate_pct": 0.0065,
+      "open_interest_btc": 31938.87,
+      "oi_change_pct": 0.0,
+      "taker_buy_sell_ratio": 2.01,
+      "fear_greed_value": 8,
+      "nasdaq_chg_pct": 2.45,
+      "dxy_chg_pct": -0.31,
+      "atr_1h": 436.5,
+      "tp1_price": 46077.4,
+      "sl_price": 44636.8,
+      "source": "okx_fallback"
+    }
+  ]
+}
