@@ -1,57 +1,58 @@
 {
   "symbol": "BTCUSDT",
-  "updated_at": "2026-12-17 23:45:50",
-  "ts": 1797518750059,
-  "price": 45291.6,
-  "change_pct_24h": 4.09,
-  "high_24h": 45947.7,
+  "updated_at": "2026-12-17 23:58:05",
+  "ts": 1797519485910,
+  "price": 45955.7,
+  "change_pct_24h": 5.85,
+  "high_24h": 46233.0,
   "low_24h": 42466.4,
   "high_7d": 48733.5,
   "low_7d": 42466.4,
   "high_30d": 65250.0,
   "low_30d": 40762.0,
   "trend_1d": "DOWN",
-  "direction": "WAIT",
-  "badge": "🟡 관망 (방향 혼조)",
-  "long_score": 71,
+  "direction": "LONG",
+  "badge": "🟢 롱(상승) 좌표",
+  "long_score": 77,
   "short_score": 60,
-  "tp1_price": 46077.4,
-  "tp2_price": 46470.2,
-  "sl_price": 44636.8,
-  "atr_1h": 436.5,
+  "tp1_price": 46831.0,
+  "tp2_price": 47268.7,
+  "sl_price": 45226.3,
+  "atr_1h": 486.3,
   "reasons": [
     "데이터 소스: okx_fallback",
     "1D 하락 추세(20<60이평)",
-    "매수/체결 우위(2.01)",
+    "1H 단기 정배열(5>10이평)",
+    "OI 감소(-1.63%) → 포지션 청산/정리",
+    "매수/체결 우위(2.04)",
     "극단적 공포(8)",
-    "나스닥 상승(+2.45%) 동조",
-    "달러 약세(DXY -0.31%) 우호"
+    "나스닥 상승(+2.78%) 동조"
   ],
   "derivatives": {
     "source": "okx_fallback",
-    "price": 45291.6,
-    "change_pct_24h": 4.09,
-    "high_24h": 45947.7,
+    "price": 45955.7,
+    "change_pct_24h": 5.85,
+    "high_24h": 46233.0,
     "low_24h": 42466.4,
     "mark_price": 0.0,
     "index_price": 0.0,
     "basis_pct": 0.0,
-    "funding_rate_pct": 0.0065,
-    "open_interest_btc": 31938.87,
-    "open_interest_usd": 1446562457.0,
-    "oi_change_pct": 0.0,
-    "taker_buy_sell_ratio": 2.01,
+    "funding_rate_pct": 0.0067,
+    "open_interest_btc": 31417.63,
+    "open_interest_usd": 1443819147.0,
+    "oi_change_pct": -1.63,
+    "taker_buy_sell_ratio": 2.04,
     "fear_greed_value": 8,
     "fear_greed_label": "Extreme Fear"
   },
   "macro": {
     "nasdaq": {
-      "price": 24022.57,
-      "change_pct": 2.45
+      "price": 24100.86,
+      "change_pct": 2.78
     },
     "dxy": {
-      "price": 106.29,
-      "change_pct": -0.31
+      "price": 106.43,
+      "change_pct": -0.18
     }
   },
   "similar_history": {
@@ -62,19 +63,19 @@
   },
   "moving_averages": {
     "1h": {
-      "ma5": 45511.7,
-      "ma10": 45276.0,
-      "ma20": 44822.0
+      "ma5": 45645.5,
+      "ma10": 45342.9,
+      "ma20": 44855.5
     },
     "4h": {
-      "ma5": 45069.3,
-      "ma10": 44524.7,
-      "ma20": 45049.2
+      "ma5": 45207.1,
+      "ma10": 44593.6,
+      "ma20": 45083.6
     },
     "1d": {
-      "ma20": 50389.6,
-      "ma60": 65096.0,
-      "ma120": 72941.7
+      "ma20": 50423.3,
+      "ma60": 65107.2,
+      "ma120": 72947.4
     }
   },
   "bars_15m_recent": [
@@ -253,10 +254,10 @@
       "ts": 1797518700000,
       "time": "2026-12-17 23:45",
       "open": 45298.0,
-      "high": 45334.9,
-      "low": 45278.7,
-      "close": 45291.0,
-      "volume": 18251.61
+      "high": 46233.0,
+      "low": 45263.2,
+      "close": 45959.8,
+      "volume": 914040.5
     }
   ]
 }
