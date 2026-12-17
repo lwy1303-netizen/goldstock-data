@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-비트코인(BTC/USDT) 선물 롱·숏 레버리지(몇 시간~1일 스윙) 방향 예측 및 실패 복기 수집기 (v2.0)
+비트코인(BTC/USDT) 선물 롱·숏 레버리지(몇 시간~1일 스윙) 방향 예측 및 실패 복기 수집기 (v2.1 · OKX 전용)
+- GitHub Actions IP에서 차단되는 Binance(451) 호출 제거 → OKX 선물(BTC-USDT-SWAP) 공개 API 전용
 - 김치프리미엄 제외
-- Binance 차단(451) 시 OKX 선물 공개 API 자동 폴백
-- 추가 수집/저장:
-  1) 일봉(1D) 200봉 큰 추세 필터 (MA20/60/120, 7일/30일 고저점)
+- 수집/저장:
+  1) 15m/1h/4h(각 120봉) + 일봉(1D) 200봉 큰 추세 필터 (MA20/60/120, 7일/30일 고저점)
   2) 직전 스냅샷 대비 미결제약정(OI) 증감률(%)
-  3) 외부 지수: 나스닥100(QQQ/NDX), 달러 인덱스(DXY) 1일 등락률
+  3) 외부 지수: 나스닥(^IXIC), 달러 인덱스(DX-Y.NYB) 일간 등락률
   4) 모든 실행 시점의 지표·판정 스냅샷 누적 DB 저장 (data/btc_feature_db.json)
-  5) 과거 누적 기록 중 유사 지표 구간 매칭 통계(승률·평균 변동)를 다음 판정 근거에 반영
+  5) 과거 누적 기록 중 유사 지표 구간 매칭 통계(승률)를 다음 판정 근거에 반영
 """
 
 import json
@@ -21,9 +21,8 @@ KST = timezone(timedelta(hours=9))
 DATA_DIR = "data"
 os.makedirs(DATA_DIR, exist_ok=True)
 
-SYMBOL_BINANCE = "BTCUSDT"
+SYMBOL_DISPLAY = "BTCUSDT"
 SYMBOL_OKX = "BTC-USDT-SWAP"
-FAPI_BASE = "https://fapi.binance.com"
 OKX_BASE = "https://www.okx.com"
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
@@ -67,35 +66,12 @@ def _okx_bar(interval):
 
 
 def fetch_klines(interval="1h", limit=120):
-    """바이낸스 선물 캔들 우선 조회, 실패 시 OKX SWAP 캔들로 폴백"""
-    try:
-        url = f"{FAPI_BASE}/fapi/v1/klines?symbol={SYMBOL_BINANCE}&interval={interval}&limit={limit}"
-        r = requests.get(url, headers=HEADERS, timeout=8)
-        r.raise_for_status()
-        rows = r.json()
-        if isinstance(rows, list) and rows:
-            bars = []
-            for row in rows:
-                ts_ms = int(row[0])
-                dt_kst = datetime.fromtimestamp(ts_ms / 1000.0, tz=KST).strftime("%Y-%m-%d %H:%M")
-                bars.append({
-                    "ts": ts_ms,
-                    "time": dt_kst,
-                    "open": safe_float(row[1]),
-                    "high": safe_float(row[2]),
-                    "low": safe_float(row[3]),
-                    "close": safe_float(row[4]),
-                    "volume": safe_float(row[5]),
-                })
-            return bars
-    except Exception as e:
-        log(f"[INFO] Binance {interval} 캔들 조회 실패 -> OKX 폴백: {e}")
-
+    """OKX 선물(BTC-USDT-SWAP) 캔들 조회"""
     bar = _okx_bar(interval)
-    url_okx = f"{OKX_BASE}/api/v5/market/candles?instId={SYMBOL_OKX}&bar={bar}&limit={min(limit, 300)}"
-    r2 = requests.get(url_okx, headers=HEADERS, timeout=10)
-    r2.raise_for_status()
-    data = r2.json().get("data", [])
+    url = f"{OKX_BASE}/api/v5/market/candles?instId={SYMBOL_OKX}&bar={bar}&limit={min(limit, 300)}"
+    r = requests.get(url, headers=HEADERS, timeout=10)
+    r.raise_for_status()
+    data = r.json().get("data", [])
     bars = []
     for row in reversed(data):
         ts_ms = int(row[0])
@@ -139,9 +115,9 @@ def fetch_macro_indices():
 
 
 def fetch_derivatives_snapshot():
-    """Binance 선물 우선 조회, 차단/실패 시 OKX SWAP 데이터로 스냅샷 구성"""
+    """OKX SWAP 공개 API 기반 시세·펀딩비·OI·롱숏비율·공포탐욕 스냅샷"""
     snap = {
-        "source": "binance",
+        "source": "okx",
         "price": 0.0,
         "change_pct_24h": 0.0,
         "high_24h": 0.0,
@@ -158,90 +134,42 @@ def fetch_derivatives_snapshot():
         "fear_greed_label": "Neutral",
     }
 
-    binance_ok = False
     try:
-        t24 = requests.get(f"{FAPI_BASE}/fapi/v1/ticker/24hr?symbol={SYMBOL_BINANCE}", headers=HEADERS, timeout=8)
-        t24.raise_for_status()
-        tj = t24.json()
-        px = safe_float(tj.get("lastPrice"))
-        if px > 0:
-            snap["price"] = px
-            snap["change_pct_24h"] = round(safe_float(tj.get("priceChangePercent")), 2)
-            snap["high_24h"] = safe_float(tj.get("highPrice"))
-            snap["low_24h"] = safe_float(tj.get("lowPrice"))
-            binance_ok = True
+        tk = requests.get(f"{OKX_BASE}/api/v5/market/ticker?instId={SYMBOL_OKX}", headers=HEADERS, timeout=10).json()
+        d = (tk.get("data") or [{}])[0]
+        last_px = safe_float(d.get("last"))
+        open_24 = safe_float(d.get("open24h"))
+        snap["price"] = last_px
+        snap["high_24h"] = safe_float(d.get("high24h"))
+        snap["low_24h"] = safe_float(d.get("low24h"))
+        if open_24 > 0:
+            snap["change_pct_24h"] = round(((last_px - open_24) / open_24) * 100.0, 2)
     except Exception as e:
-        log(f"[INFO] Binance 24h 시세 조회 실패 -> OKX 폴백 전환: {e}")
+        log(f"[WARN] OKX ticker 실패: {e}")
 
-    if binance_ok:
-        try:
-            pi = requests.get(f"{FAPI_BASE}/fapi/v1/premiumIndex?symbol={SYMBOL_BINANCE}", headers=HEADERS, timeout=8).json()
-            mp = safe_float(pi.get("markPrice"))
-            ip = safe_float(pi.get("indexPrice"))
-            snap["mark_price"] = round(mp, 2)
-            snap["index_price"] = round(ip, 2)
-            if ip > 0:
-                snap["basis_pct"] = round(((mp - ip) / ip) * 100.0, 4)
-            snap["funding_rate_pct"] = round(safe_float(pi.get("lastFundingRate")) * 100.0, 4)
-        except Exception as e:
-            log(f"[WARN] Binance premiumIndex 실패: {e}")
+    try:
+        fr_res = requests.get(f"{OKX_BASE}/api/v5/public/funding-rate?instId={SYMBOL_OKX}", headers=HEADERS, timeout=10).json()
+        fd = (fr_res.get("data") or [{}])[0]
+        snap["funding_rate_pct"] = round(safe_float(fd.get("fundingRate")) * 100.0, 4)
+    except Exception as e:
+        log(f"[WARN] OKX funding-rate 실패: {e}")
 
-        try:
-            oi = requests.get(f"{FAPI_BASE}/fapi/v1/openInterest?symbol={SYMBOL_BINANCE}", headers=HEADERS, timeout=8).json()
-            oi_btc = safe_float(oi.get("openInterest"))
-            snap["open_interest_btc"] = round(oi_btc, 2)
-            snap["open_interest_usd"] = round(oi_btc * snap["price"], 0)
-        except Exception as e:
-            log(f"[WARN] Binance openInterest 실패: {e}")
+    try:
+        oi_res = requests.get(f"{OKX_BASE}/api/v5/public/open-interest?instType=SWAP&instId={SYMBOL_OKX}", headers=HEADERS, timeout=10).json()
+        od = (oi_res.get("data") or [{}])[0]
+        oi_btc = safe_float(od.get("oi")) * 0.01
+        snap["open_interest_btc"] = round(oi_btc, 2)
+        snap["open_interest_usd"] = round(oi_btc * snap["price"], 0)
+    except Exception as e:
+        log(f"[WARN] OKX open-interest 실패: {e}")
 
-        try:
-            tr = requests.get(
-                f"{FAPI_BASE}/futures/data/takerlongshortRatio?symbol={SYMBOL_BINANCE}&period=1h&limit=1",
-                headers=HEADERS,
-                timeout=8,
-            ).json()
-            if isinstance(tr, list) and tr:
-                snap["taker_buy_sell_ratio"] = round(safe_float(tr[-1].get("buySellRatio"), 1.0), 3)
-        except Exception as e:
-            log(f"[WARN] Binance taker ratio 실패: {e}")
-    else:
-        snap["source"] = "okx_fallback"
-        try:
-            tk = requests.get(f"{OKX_BASE}/api/v5/market/ticker?instId={SYMBOL_OKX}", headers=HEADERS, timeout=10).json()
-            d = (tk.get("data") or [{}])[0]
-            last_px = safe_float(d.get("last"))
-            open_24 = safe_float(d.get("open24h"))
-            snap["price"] = last_px
-            snap["high_24h"] = safe_float(d.get("high24h"))
-            snap["low_24h"] = safe_float(d.get("low24h"))
-            if open_24 > 0:
-                snap["change_pct_24h"] = round(((last_px - open_24) / open_24) * 100.0, 2)
-        except Exception as e:
-            log(f"[WARN] OKX ticker 실패: {e}")
-
-        try:
-            fr_res = requests.get(f"{OKX_BASE}/api/v5/public/funding-rate?instId={SYMBOL_OKX}", headers=HEADERS, timeout=10).json()
-            fd = (fr_res.get("data") or [{}])[0]
-            snap["funding_rate_pct"] = round(safe_float(fd.get("fundingRate")) * 100.0, 4)
-        except Exception as e:
-            log(f"[WARN] OKX funding-rate 실패: {e}")
-
-        try:
-            oi_res = requests.get(f"{OKX_BASE}/api/v5/public/open-interest?instType=SWAP&instId={SYMBOL_OKX}", headers=HEADERS, timeout=10).json()
-            od = (oi_res.get("data") or [{}])[0]
-            oi_btc = safe_float(od.get("oi")) * 0.01
-            snap["open_interest_btc"] = round(oi_btc, 2)
-            snap["open_interest_usd"] = round(oi_btc * snap["price"], 0)
-        except Exception as e:
-            log(f"[WARN] OKX open-interest 실패: {e}")
-
-        try:
-            ls_res = requests.get(f"{OKX_BASE}/api/v5/rubik/stat/contracts/long-short-account-ratio?ccy=BTC&period=1H", headers=HEADERS, timeout=10).json()
-            ld = (ls_res.get("data") or [])
-            if ld:
-                snap["taker_buy_sell_ratio"] = round(safe_float(ld[0][1] if isinstance(ld[0], list) and len(ld[0]) > 1 else 1.0, 1.0), 3)
-        except Exception as e:
-            log(f"[WARN] OKX long-short ratio 실패: {e}")
+    try:
+        ls_res = requests.get(f"{OKX_BASE}/api/v5/rubik/stat/contracts/long-short-account-ratio?ccy=BTC&period=1H", headers=HEADERS, timeout=10).json()
+        ld = (ls_res.get("data") or [])
+        if ld:
+            snap["taker_buy_sell_ratio"] = round(safe_float(ld[0][1] if isinstance(ld[0], list) and len(ld[0]) > 1 else 1.0, 1.0), 3)
+    except Exception as e:
+        log(f"[WARN] OKX long-short ratio 실패: {e}")
 
     try:
         fng = requests.get("https://api.alternative.me/fng/?limit=1", timeout=8).json()
@@ -334,7 +262,6 @@ def build_signal(snap, macro, bars_15m, bars_1h, bars_4h, bars_1d, sim_stat):
     short_score = 50
     reasons = [f"데이터 소스: {snap['source']}"]
 
-    # 1) 일봉 큰 추세
     if price > ma20_1d > ma60_1d:
         long_score += 10
         reasons.append("1D 상승 추세(20>60이평)")
@@ -344,7 +271,6 @@ def build_signal(snap, macro, bars_15m, bars_1h, bars_4h, bars_1d, sim_stat):
     else:
         reasons.append(f"1D 중립/혼조 (20이평 {ma20_1d:,.0f})")
 
-    # 2) 1H / 4H 단기 추세
     if price > ma5_1h > ma10_1h:
         long_score += 10
         reasons.append("1H 단기 정배열(5>10이평)")
@@ -359,7 +285,6 @@ def build_signal(snap, macro, bars_15m, bars_1h, bars_4h, bars_1d, sim_stat):
         short_score += 12
         reasons.append("4H 하락 역배열(5<10<20이평)")
 
-    # 3) 파생 과열 및 OI 변화
     fr = snap["funding_rate_pct"]
     if fr >= 0.03:
         short_score += 10
@@ -397,7 +322,6 @@ def build_signal(snap, macro, bars_15m, bars_1h, bars_4h, bars_1d, sim_stat):
         short_score += 6
         reasons.append(f"극단적 탐욕({fg})")
 
-    # 4) 외부 지수 (나스닥 / DXY)
     nq_chg = macro["nasdaq"]["change_pct"]
     dxy_chg = macro["dxy"]["change_pct"]
     if nq_chg >= 0.5:
@@ -414,7 +338,6 @@ def build_signal(snap, macro, bars_15m, bars_1h, bars_4h, bars_1d, sim_stat):
         short_score += 4
         reasons.append(f"달러 강세(DXY {dxy_chg:+.2f}%) 부담")
 
-    # 5) 과거 유사 기록 통계 반영
     if sim_stat["matched_total"] >= 5:
         if sim_stat["win_rate"] >= 60:
             reasons.append(f"과거 유사 구간 승률 {sim_stat['win_rate']}% ({sim_stat['matched_win']}/{sim_stat['matched_total']})")
@@ -448,7 +371,7 @@ def build_signal(snap, macro, bars_15m, bars_1h, bars_4h, bars_1d, sim_stat):
 
     now = now_kst()
     return {
-        "symbol": SYMBOL_BINANCE,
+        "symbol": SYMBOL_DISPLAY,
         "updated_at": now.strftime("%Y-%m-%d %H:%M:%S"),
         "ts": int(now.timestamp() * 1000),
         "price": round(price, 1),
@@ -623,7 +546,7 @@ def update_history_and_review(sig, bars_15m):
 
 
 def main():
-    log("=== BTCUSDT 선물 롱·숏 좌표 수집기 시작 (v2.0 · 김프 제외 · DB 누적) ===")
+    log("=== BTCUSDT 선물 롱·숏 좌표 수집기 시작 (v2.1 · OKX 전용 · DB 누적) ===")
     snap = fetch_derivatives_snapshot()
     if snap["price"] <= 0:
         log("[ERROR] BTC 현재가 조회 실패로 중단합니다.")
