@@ -2,24 +2,24 @@
   "code": "005930",
   "name": "삼성전자",
   "trade_date": "2026-12-18",
-  "updated_at": "2026-12-18 12:48:43",
-  "price": 178300,
-  "change_pct": -0.39,
-  "nxt_price": 178400,
-  "nxt_change_pct": -0.34,
+  "updated_at": "2026-12-18 13:29:49",
+  "price": 177900,
+  "change_pct": -0.61,
+  "nxt_price": 177900,
+  "nxt_change_pct": -0.61,
   "market_status": "OPEN",
   "buy_score": 65,
   "sell_score": 50,
   "action_code": "HOLD_WATCH",
   "action_badge": "🟡 중립 관망 · 기준선 대기 구간",
-  "action_desc": "현재가(178,300원)는 1차 매수선(173,800원)과 1차 익절선(187,200원) 사이 중립 구간입니다. 지정된 가격 도달 전까지 현금을 유지하세요.",
-  "defense_price": 165000,
+  "action_desc": "현재가(177,900원)는 1차 매수선(173,400원)과 1차 익절선(186,700원) 사이 중립 구간입니다. 지정된 가격 도달 전까지 현금을 유지하세요.",
+  "defense_price": 164600,
   "moving_averages": {
-    "ma20": 182610.0,
-    "ma60": 213075.0,
-    "ma120": 238433.3,
-    "ma200": 242497.5,
-    "ma20_gap_pct": -2.36
+    "ma20": 182590.0,
+    "ma60": 213068.3,
+    "ma120": 238430.0,
+    "ma200": 242495.5,
+    "ma20_gap_pct": -2.57
   },
   "range_stats": {
     "high_1m": 210500,
@@ -30,9 +30,9 @@
     "low_6m": 166000,
     "high_12m": 374500,
     "low_12m": 94500,
-    "pos_1m": 27.6,
-    "pos_6m": 5.9,
-    "pos_12m": 29.9,
+    "pos_1m": 26.7,
+    "pos_6m": 5.7,
+    "pos_12m": 29.8,
     "avg_range_20d": 4.87
   },
   "supply": {
@@ -45,40 +45,40 @@
   "intraday_timeframes": {
     "1m": {
       "tf": 1,
-      "bar_count": 228,
-      "box_low": 178300,
-      "box_high": 178700,
-      "box_pct": 0.22,
+      "bar_count": 269,
+      "box_low": 177950,
+      "box_high": 178300,
+      "box_pct": 0.2,
       "up_breakout_count": 0,
       "down_break_count": 1,
       "has_signal": false,
-      "summary": "1분봉: 박스 178,300~178,700원(0.2%) | 상방돌파 0회 · 하방이탈 1회"
+      "summary": "1분봉: 박스 177,950~178,300원(0.2%) | 상방돌파 0회 · 하방이탈 1회"
     },
     "3m": {
       "tf": 3,
-      "bar_count": 76,
-      "box_low": 178300,
-      "box_high": 179100,
-      "box_pct": 0.45,
+      "bar_count": 90,
+      "box_low": 177600,
+      "box_high": 178600,
+      "box_pct": 0.56,
       "up_breakout_count": 2,
       "down_break_count": 0,
       "has_signal": true,
-      "summary": "3분봉: 박스 178,300~179,100원(0.4%) | 상방돌파 2회 · 하방이탈 0회"
+      "summary": "3분봉: 박스 177,600~178,600원(0.6%) | 상방돌파 2회 · 하방이탈 0회"
     },
     "5m": {
       "tf": 5,
-      "bar_count": 46,
-      "box_low": 178300,
-      "box_high": 179200,
-      "box_pct": 0.5,
+      "bar_count": 54,
+      "box_low": 177600,
+      "box_high": 179100,
+      "box_pct": 0.84,
       "up_breakout_count": 0,
       "down_break_count": 0,
       "has_signal": false,
-      "summary": "5분봉: 박스 178,300~179,200원(0.5%) | 상방돌파 0회 · 하방이탈 0회"
+      "summary": "5분봉: 박스 177,600~179,100원(0.8%) | 상방돌파 0회 · 하방이탈 0회"
     },
     "10m": {
       "tf": 10,
-      "bar_count": 23,
+      "bar_count": 27,
       "box_low": 177300,
       "box_high": 179200,
       "box_pct": 1.07,
@@ -93,15 +93,15 @@
       "step": 1,
       "label": "1차 분할매수 (단기눌림)",
       "seed_pct": 25,
-      "price": 173800,
+      "price": 173400,
       "diff_pct": -2.5,
-      "desc": "당일·직전 눌림 지지(173,800원) 1차 진입"
+      "desc": "당일·직전 눌림 지지(173,400원) 1차 진입"
     },
     {
       "step": 2,
       "label": "2차 분할매수 (1개월저점)",
       "seed_pct": 25,
-      "price": 168200,
+      "price": 167800,
       "diff_pct": -5.7,
       "desc": "최근 1개월 최저(166,000원) 부근 핵심 지지선"
     },
@@ -109,16 +109,16 @@
       "step": 3,
       "label": "3차 분할매수 (이탈방어)",
       "seed_pct": 25,
-      "price": 161800,
+      "price": 161400,
       "diff_pct": -9.3,
-      "desc": "1개월 저점 이탈 시 평단 낮추기 (161,800원)"
+      "desc": "1개월 저점 이탈 시 평단 낮추기 (161,400원)"
     },
     {
       "step": 4,
       "label": "4차 분할매수 (예비현금)",
       "seed_pct": 25,
-      "price": 154500,
-      "diff_pct": -13.3,
+      "price": 154100,
+      "diff_pct": -13.4,
       "desc": "투매·급락 과매도 구간 최종 예비시드 투입"
     }
   ],
@@ -127,15 +127,15 @@
       "step": 1,
       "label": "1차 일부익절 (단기반등)",
       "hold_pct": 25,
-      "price": 187200,
-      "diff_pct": 5.0,
-      "desc": "20일선(182,610원) 부근 첫 반등 시 원금 일부 회수"
+      "price": 186700,
+      "diff_pct": 4.9,
+      "desc": "20일선(182,590원) 부근 첫 반등 시 원금 일부 회수"
     },
     {
       "step": 2,
       "label": "2차 일부익절 (매물돌파)",
       "hold_pct": 25,
-      "price": 198800,
+      "price": 198300,
       "diff_pct": 11.5,
       "desc": "단기 매물대 돌파 후 수익 확정 · 현금 비중 확대"
     },
@@ -143,7 +143,7 @@
       "step": 3,
       "label": "3차 일부익절 (박스상단)",
       "hold_pct": 25,
-      "price": 212500,
+      "price": 212000,
       "diff_pct": 19.2,
       "desc": "최근 1개월 고점(210,500원) 저항권 분할 청산"
     },
@@ -152,8 +152,8 @@
       "label": "4차 핵심익절 (중기추세)",
       "hold_pct": 25,
       "price": 238000,
-      "diff_pct": 33.5,
-      "desc": "60·120일선(213,075~238,433원) 추세 복귀 목표"
+      "diff_pct": 33.8,
+      "desc": "60·120일선(213,068~238,430원) 추세 복귀 목표"
     }
   ]
 }
