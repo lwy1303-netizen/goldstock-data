@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-21 22:38:51",
+  "updated_at": "2026-12-21 23:26:51",
   "count": 299,
   "items": [
     {
@@ -3049,26 +3049,26 @@
         {
           "name": "나스닥 100 선물",
           "price": "27,826.76",
-          "rate": "+1.53%",
-          "rate_num": 1.53
+          "rate": "0.00%",
+          "rate_num": 0.0
         },
         {
           "name": "DOW JONES",
           "price": "49,574.63",
-          "rate": "+1.23%",
-          "rate_num": 1.23
+          "rate": "0.00%",
+          "rate_num": 0.0
         },
         {
           "name": "NASDAQ",
           "price": "24,888.18",
-          "rate": "+1.92%",
-          "rate_num": 1.92
+          "rate": "0.00%",
+          "rate_num": 0.0
         },
         {
           "name": "S&P 500",
           "price": "7,301.33",
-          "rate": "+1.46%",
-          "rate_num": 1.46
+          "rate": "0.00%",
+          "rate_num": 0.0
         }
       ]
     }
