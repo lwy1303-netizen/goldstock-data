@@ -2,12 +2,12 @@
   "code": "005930",
   "name": "삼성전자",
   "trade_date": "2026-12-22",
-  "updated_at": "2026-12-22 19:51:54",
+  "updated_at": "2026-12-22 20:26:20",
   "price": 177600,
   "change_pct": -4.31,
   "nxt_price": 177600,
   "nxt_change_pct": -4.31,
-  "market_status": "OPEN",
+  "market_status": "CLOSE",
   "buy_score": 77,
   "sell_score": 50,
   "action_code": "BUY_ZONE",
@@ -45,47 +45,47 @@
   "intraday_timeframes": {
     "1m": {
       "tf": 1,
-      "bar_count": 630,
-      "box_low": 177600,
-      "box_high": 177900,
-      "box_pct": 0.17,
+      "bar_count": 640,
+      "box_low": 177500,
+      "box_high": 177700,
+      "box_pct": 0.11,
       "up_breakout_count": 0,
       "down_break_count": 2,
       "has_signal": false,
-      "summary": "1분봉: 박스 177,600~177,900원(0.2%) | 상방돌파 0회 · 하방이탈 2회"
+      "summary": "1분봉: 박스 177,500~177,700원(0.1%) | 상방돌파 0회 · 하방이탈 2회"
     },
     "3m": {
       "tf": 3,
-      "bar_count": 210,
-      "box_low": 177600,
+      "bar_count": 214,
+      "box_low": 177500,
       "box_high": 178100,
-      "box_pct": 0.28,
+      "box_pct": 0.34,
       "up_breakout_count": 0,
       "down_break_count": 3,
       "has_signal": false,
-      "summary": "3분봉: 박스 177,600~178,100원(0.3%) | 상방돌파 0회 · 하방이탈 3회"
+      "summary": "3분봉: 박스 177,500~178,100원(0.3%) | 상방돌파 0회 · 하방이탈 3회"
     },
     "5m": {
       "tf": 5,
-      "bar_count": 126,
-      "box_low": 177600,
-      "box_high": 178400,
-      "box_pct": 0.45,
+      "bar_count": 128,
+      "box_low": 177500,
+      "box_high": 178200,
+      "box_pct": 0.39,
       "up_breakout_count": 0,
       "down_break_count": 1,
       "has_signal": false,
-      "summary": "5분봉: 박스 177,600~178,400원(0.5%) | 상방돌파 0회 · 하방이탈 1회"
+      "summary": "5분봉: 박스 177,500~178,200원(0.4%) | 상방돌파 0회 · 하방이탈 1회"
     },
     "10m": {
       "tf": 10,
-      "bar_count": 63,
-      "box_low": 177700,
+      "bar_count": 64,
+      "box_low": 177600,
       "box_high": 178600,
-      "box_pct": 0.51,
+      "box_pct": 0.56,
       "up_breakout_count": 0,
       "down_break_count": 2,
       "has_signal": false,
-      "summary": "10분봉: 박스 177,700~178,600원(0.5%) | 상방돌파 0회 · 하방이탈 2회"
+      "summary": "10분봉: 박스 177,600~178,600원(0.6%) | 상방돌파 0회 · 하방이탈 2회"
     }
   },
   "buy_levels": [
