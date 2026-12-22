@@ -2,7 +2,7 @@
   "code": "005930",
   "name": "삼성전자",
   "trade_date": "2026-12-22",
-  "updated_at": "2026-12-22 13:28:39",
+  "updated_at": "2026-12-22 14:18:44",
   "price": 178900,
   "change_pct": -3.61,
   "nxt_price": 178900,
@@ -45,47 +45,47 @@
   "intraday_timeframes": {
     "1m": {
       "tf": 1,
-      "bar_count": 268,
+      "bar_count": 318,
       "box_low": 178600,
-      "box_high": 179500,
-      "box_pct": 0.5,
+      "box_high": 179300,
+      "box_pct": 0.39,
       "up_breakout_count": 0,
       "down_break_count": 2,
       "has_signal": false,
-      "summary": "1분봉: 박스 178,600~179,500원(0.5%) | 상방돌파 0회 · 하방이탈 2회"
+      "summary": "1분봉: 박스 178,600~179,300원(0.4%) | 상방돌파 0회 · 하방이탈 2회"
     },
     "3m": {
       "tf": 3,
-      "bar_count": 90,
+      "bar_count": 106,
       "box_low": 178600,
-      "box_high": 180300,
-      "box_pct": 0.95,
+      "box_high": 179600,
+      "box_pct": 0.56,
       "up_breakout_count": 0,
       "down_break_count": 3,
       "has_signal": false,
-      "summary": "3분봉: 박스 178,600~180,300원(1.0%) | 상방돌파 0회 · 하방이탈 3회"
+      "summary": "3분봉: 박스 178,600~179,600원(0.6%) | 상방돌파 0회 · 하방이탈 3회"
     },
     "5m": {
       "tf": 5,
-      "bar_count": 54,
+      "bar_count": 64,
+      "box_low": 178600,
+      "box_high": 179700,
+      "box_pct": 0.62,
+      "up_breakout_count": 0,
+      "down_break_count": 1,
+      "has_signal": false,
+      "summary": "5분봉: 박스 178,600~179,700원(0.6%) | 상방돌파 0회 · 하방이탈 1회"
+    },
+    "10m": {
+      "tf": 10,
+      "bar_count": 32,
       "box_low": 178600,
       "box_high": 181000,
       "box_pct": 1.34,
       "up_breakout_count": 0,
-      "down_break_count": 1,
-      "has_signal": false,
-      "summary": "5분봉: 박스 178,600~181,000원(1.3%) | 상방돌파 0회 · 하방이탈 1회"
-    },
-    "10m": {
-      "tf": 10,
-      "bar_count": 27,
-      "box_low": 178600,
-      "box_high": 181200,
-      "box_pct": 1.46,
-      "up_breakout_count": 0,
       "down_break_count": 2,
       "has_signal": false,
-      "summary": "10분봉: 박스 178,600~181,200원(1.5%) | 상방돌파 0회 · 하방이탈 2회"
+      "summary": "10분봉: 박스 178,600~181,000원(1.3%) | 상방돌파 0회 · 하방이탈 2회"
     }
   },
   "buy_levels": [
