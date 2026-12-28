@@ -1,23 +1,23 @@
 {
-  "updated_at": "2026-12-28 11:06:04",
+  "updated_at": "2026-12-28 11:51:41",
   "items": [
     {
       "name": "KOSPI",
-      "price": "5,180.75",
-      "rate": "-1.25%",
-      "rate_num": -1.25
+      "price": "5,195.62",
+      "rate": "-0.97%",
+      "rate_num": -0.97
     },
     {
       "name": "KOSDAQ",
-      "price": "742.08",
-      "rate": "+0.66%",
-      "rate_num": 0.66
+      "price": "743.67",
+      "rate": "+0.87%",
+      "rate_num": 0.87
     },
     {
       "name": "코스피200 선물",
-      "price": "791.33",
-      "rate": "-1.53%",
-      "rate_num": -1.53
+      "price": "793.80",
+      "rate": "-1.22%",
+      "rate_num": -1.22
     },
     {
       "name": "나스닥 100 선물",
