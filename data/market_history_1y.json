@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-29 01:50:44",
+  "updated_at": "2026-12-29 02:30:56",
   "count": 307,
   "items": [
     {
@@ -3424,27 +3424,27 @@
         },
         {
           "name": "나스닥 100 선물",
-          "price": "27,802.66",
+          "price": "27,798.19",
+          "rate": "-0.73%",
+          "rate_num": -0.73
+        },
+        {
+          "name": "DOW JONES",
+          "price": "50,509.38",
+          "rate": "-0.06%",
+          "rate_num": -0.06
+        },
+        {
+          "name": "NASDAQ",
+          "price": "25,006.91",
           "rate": "-0.72%",
           "rate_num": -0.72
         },
         {
-          "name": "DOW JONES",
-          "price": "50,483.36",
-          "rate": "-0.11%",
-          "rate_num": -0.11
-        },
-        {
-          "name": "NASDAQ",
-          "price": "25,007.51",
-          "rate": "-0.71%",
-          "rate_num": -0.71
-        },
-        {
           "name": "S&P 500",
-          "price": "7,403.28",
-          "rate": "-0.37%",
-          "rate_num": -0.37
+          "price": "7,405.41",
+          "rate": "-0.34%",
+          "rate_num": -0.34
         }
       ]
     }
