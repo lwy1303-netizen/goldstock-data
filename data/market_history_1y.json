@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-29 14:50:20",
+  "updated_at": "2026-12-29 15:57:23",
   "count": 307,
   "items": [
     {
@@ -3406,21 +3406,21 @@
       "indices": [
         {
           "name": "KOSPI",
-          "price": "5,230.54",
-          "rate": "+1.78%",
-          "rate_num": 1.78
+          "price": "5,238.44",
+          "rate": "+1.93%",
+          "rate_num": 1.93
         },
         {
           "name": "KOSDAQ",
-          "price": "759.15",
-          "rate": "+2.91%",
-          "rate_num": 2.91
+          "price": "761.80",
+          "rate": "+3.27%",
+          "rate_num": 3.27
         },
         {
           "name": "코스피200 선물",
-          "price": "799.01",
-          "rate": "+1.79%",
-          "rate_num": 1.79
+          "price": "800.17",
+          "rate": "+1.94%",
+          "rate_num": 1.94
         },
         {
           "name": "나스닥 100 선물",
