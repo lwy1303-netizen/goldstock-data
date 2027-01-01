@@ -1,6 +1,6 @@
 {
-  "updated_at": "2027-01-01 23:29:45",
-  "count": 310,
+  "updated_at": "2027-01-02 00:16:53",
+  "count": 311,
   "items": [
     {
       "date": "2025-10-29",
@@ -3544,6 +3544,53 @@
     },
     {
       "date": "2027-01-01",
+      "indices": [
+        {
+          "name": "KOSPI",
+          "price": "5,177.80",
+          "rate": "-1.16%",
+          "rate_num": -1.16
+        },
+        {
+          "name": "KOSDAQ",
+          "price": "779.11",
+          "rate": "+2.27%",
+          "rate_num": 2.27
+        },
+        {
+          "name": "코스피200 선물",
+          "price": "786.79",
+          "rate": "-1.67%",
+          "rate_num": -1.67
+        },
+        {
+          "name": "나스닥 100 선물",
+          "price": "27,264.36",
+          "rate": "-1.06%",
+          "rate_num": -1.06
+        },
+        {
+          "name": "DOW JONES",
+          "price": "49,520.78",
+          "rate": "-0.88%",
+          "rate_num": -0.88
+        },
+        {
+          "name": "NASDAQ",
+          "price": "24,493.17",
+          "rate": "-0.96%",
+          "rate_num": -0.96
+        },
+        {
+          "name": "S&P 500",
+          "price": "7,265.61",
+          "rate": "-0.90%",
+          "rate_num": -0.9
+        }
+      ]
+    },
+    {
+      "date": "2027-01-02",
       "indices": [
         {
           "name": "KOSPI",
