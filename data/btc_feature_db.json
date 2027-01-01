@@ -1,6 +1,6 @@
 {
-  "updated_at": "2027-01-01 23:29:01",
-  "count": 440,
+  "updated_at": "2027-01-02 00:25:26",
+  "count": 441,
   "items": [
     {
       "updated_at": "2026-12-17 23:45:50",
@@ -11402,6 +11402,32 @@
       "atr_1h": 211.5,
       "tp1_price": 48708.1,
       "sl_price": 49593.7,
+      "source": "okx"
+    },
+    {
+      "updated_at": "2027-01-02 00:25:26",
+      "ts": 1798817126291,
+      "price": 49037.3,
+      "change_pct_24h": -2.74,
+      "direction": "WAIT",
+      "breakout_state": "WAIT",
+      "delta_15m_pct": 0.06,
+      "delta_1h_pct": -0.24,
+      "vol_ratio": 1.28,
+      "long_score": 61,
+      "short_score": 69,
+      "trend_1d": "UP",
+      "funding_rate_pct": 0.0019,
+      "open_interest_btc": 35236.3,
+      "oi_change_pct": 0.59,
+      "taker_buy_sell_ratio": 1.598,
+      "long_short_ratio": 2.02,
+      "fear_greed_value": 19,
+      "nasdaq_chg_pct": -0.96,
+      "dxy_chg_pct": 0.41,
+      "atr_1h": 255.7,
+      "tp1_price": 49527.7,
+      "sl_price": 48645.0,
       "source": "okx"
     }
   ]
